@@ -37,29 +37,6 @@ function mockWaveformBounds(element: HTMLElement) {
     }) as DOMRect
 }
 
-function mockAudioContext() {
-  const channelData = [
-    new Float32Array([0, 0.25, -0.6, 0.4, 0.1, -0.2, 0.9, -0.1]),
-    new Float32Array([0, -0.4, 0.2, -0.8, 0.3, -0.7, 0.2, 0.5]),
-  ]
-  const decodedBuffer = {
-    duration: 4,
-    sampleRate: 48000,
-    numberOfChannels: 2,
-    length: 8,
-    getChannelData: (channel: number) => channelData[channel],
-  } as AudioBuffer
-  const close = vi.fn(async () => undefined)
-
-  class FakeAudioContext {
-    decodeAudioData = vi.fn(async () => decodedBuffer)
-    close = close
-  }
-
-  vi.stubGlobal('AudioContext', FakeAudioContext)
-  return decodedBuffer
-}
-
 describe('WaveformPlayer', () => {
   afterEach(() => {
     cleanup()
@@ -168,28 +145,22 @@ describe('WaveformPlayer', () => {
     expect((screen.getByLabelText('播放位置') as HTMLElement).style.left).toBe('25%')
   })
 
-  it('prepares a selected audio clip and starts a native drag with it', async () => {
-    mockAudioContext()
-    const readAudioFile = vi.fn(async () => new ArrayBuffer(16))
-    const createAudioClip = vi.fn(async () => 'C:\\Temp\\gk-vault\\Pulse Bed selection.wav')
-    const startDragFile = vi.fn(async () => undefined)
-    ;(window as unknown as {
-      audioLibrary: {
-        readAudioFile: typeof readAudioFile
-        createAudioClip: typeof createAudioClip
-        startDragFile: typeof startDragFile
-      }
-    }).audioLibrary = {
-      readAudioFile,
-      createAudioClip,
-      startDragFile,
+  it('loops the selected region when region loop mode is enabled', () => {
+    let playback: PlaybackState = {
+      assetId: 'pulse',
+      currentTime: 0,
+      isPlaying: true,
     }
-    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test-audio')
-    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
-
-    render(<WaveformPlayer asset={asset} playback={{ assetId: null, currentTime: 0, isPlaying: false }} onPlaybackChange={() => undefined} />)
-
-    await waitFor(() => expect(readAudioFile).toHaveBeenCalledTimes(1))
+    const { container } = render(
+      <WaveformPlayer
+        asset={asset}
+        loopMode="region"
+        playback={playback}
+        onPlaybackChange={(nextPlayback) => {
+          playback = nextPlayback
+        }}
+      />,
+    )
 
     const waveform = screen.getByLabelText('点击波形从此处播放')
     mockWaveformBounds(waveform)
@@ -197,11 +168,31 @@ describe('WaveformPlayer', () => {
     fireEvent.mouseMove(waveform, { clientX: 300 })
     fireEvent.mouseUp(waveform, { clientX: 300 })
 
-    await waitFor(() => expect(createAudioClip).toHaveBeenCalledTimes(1))
+    const audio = container.querySelector('audio') as HTMLAudioElement
+    Object.defineProperty(audio, 'currentTime', { configurable: true, writable: true, value: 90 })
 
-    fireEvent.dragStart(screen.getByLabelText('波形选区'))
+    fireEvent.timeUpdate(audio)
 
-    await waitFor(() => expect(startDragFile).toHaveBeenCalledWith('C:\\Temp\\gk-vault\\Pulse Bed selection.wav'))
+    expect(audio.currentTime).toBe(30)
+    expect(playback).toMatchObject({ assetId: 'pulse', currentTime: 30, isPlaying: true })
+  })
+
+  it('notifies the parent on playback end for list looping', () => {
+    const onPlaybackEnd = vi.fn()
+    const { container } = render(
+      <WaveformPlayer
+        asset={asset}
+        loopMode="list"
+        onPlaybackChange={() => undefined}
+        onPlaybackEnd={onPlaybackEnd}
+        playback={{ assetId: 'pulse', currentTime: 0, isPlaying: true }}
+      />,
+    )
+    const audio = container.querySelector('audio') as HTMLAudioElement
+
+    fireEvent.ended(audio)
+
+    expect(onPlaybackEnd).toHaveBeenCalledWith('pulse')
   })
 
   it('does not reload the same audio source when metadata analysis changes the parent callback', async () => {

@@ -2,9 +2,9 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('audioLibrary', {
   selectFolder: () => ipcRenderer.invoke('audio-library:select-folder'),
+  selectFiles: () => ipcRenderer.invoke('audio-library:select-files'),
+  locateFile: (filePath) => ipcRenderer.invoke('audio-library:locate-file', filePath),
   readAudioFile: (filePath) => ipcRenderer.invoke('audio-library:read-audio-file', filePath),
-  createAudioClip: (clip) => ipcRenderer.invoke('audio-library:create-audio-clip', clip),
-  startDragFile: (filePath) => ipcRenderer.send('audio-library:start-drag-file', filePath),
 })
 
 contextBridge.exposeInMainWorld('appWindow', {

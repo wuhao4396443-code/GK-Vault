@@ -1,23 +1,16 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from 'react'
-import { encodeSelectionAsWav } from '../../audio/audioClip'
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type MutableRefObject } from 'react'
 import { extractAlbumArtDataUrl } from '../../audio/albumArt'
 import { extractEmbeddedMetadata } from '../../audio/audioMetadata'
 import { formatDuration, timeFromWaveformClick } from '../../audio/audioMath'
 import type { AssetMetadataPatch, AudioAsset, PlaybackState, WaveformChannelPeaks, WaveformPeaks } from '../types'
 
-interface ElectronAudioLibraryApi {
-  readAudioFile?: (filePath: string) => Promise<ArrayBuffer>
-  createAudioClip?: (clip: { fileName: string; bytes: ArrayBuffer }) => Promise<string>
-  startDragFile?: (filePath: string) => Promise<void>
-}
-
-interface WindowWithAudioLibrary extends Window {
-  audioLibrary?: ElectronAudioLibraryApi
-}
+export type LoopMode = 'none' | 'track' | 'region' | 'list'
 
 interface WaveformPlayerProps {
   asset: AudioAsset | null
+  loopMode?: LoopMode
   playback: PlaybackState
+  onPlaybackEnd?: (assetId: string) => void
   onPlaybackChange: (playback: PlaybackState) => void
   onAssetAnalysis?: (assetId: string, patch: AssetMetadataPatch) => void
 }
@@ -33,31 +26,44 @@ interface DragState {
   active: boolean
 }
 
-export function WaveformPlayer({ asset, playback, onAssetAnalysis, onPlaybackChange }: WaveformPlayerProps) {
+export function WaveformPlayer({
+  asset,
+  loopMode = 'none',
+  onAssetAnalysis,
+  onPlaybackChange,
+  onPlaybackEnd,
+  playback,
+}: WaveformPlayerProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  const audioContextRef = useRef<AudioContext | null>(null)
   const decodedAudioRef = useRef<AudioBuffer | null>(null)
+  const gainNodeRef = useRef<GainNode | null>(null)
+  const mediaSourceRef = useRef<MediaElementAudioSourceNode | null>(null)
   const objectUrlRef = useRef<string | null>(null)
   const onAssetAnalysisRef = useRef(onAssetAnalysis)
+  const onPlaybackEndRef = useRef(onPlaybackEnd)
   const onPlaybackChangeRef = useRef(onPlaybackChange)
+  const loopModeRef = useRef(loopMode)
   const playbackRef = useRef(playback)
+  const previousAudioSourceRef = useRef<string | null>(null)
   const previousPlaybackCommandRef = useRef(playback)
   const dragRef = useRef<DragState | null>(null)
   const suppressClickRef = useRef(false)
   const lastReportedTimeRef = useRef<number | null>(null)
   const [audioSourceState, setAudioSourceState] = useState<{ assetId: string; source: string } | null>(null)
   const [selectionState, setSelectionState] = useState<{ assetId: string; selection: SelectionRange } | null>(null)
-  const [clipPathState, setClipPathState] = useState<{ assetId: string; key: string; path: string } | null>(null)
   const [playheadState, setPlayheadState] = useState<{ assetId: string | null; time: number }>({
     assetId: null,
     time: 0,
   })
+  const [volumeDb, setVolumeDb] = useState(0)
   const assetId = asset?.id
+  const assetFileUrl = asset?.fileUrl
   const assetName = asset?.name
   const assetPath = asset?.path
   const assetDuration = asset?.durationSeconds ?? 0
-  const audioSource = asset && audioSourceState?.assetId === asset.id ? audioSourceState.source : null
+  const audioSource = asset ? assetFileUrl ?? (audioSourceState?.assetId === asset.id ? audioSourceState.source : null) : null
   const selection = asset && selectionState?.assetId === asset.id ? selectionState.selection : null
-  const selectionKey = selection ? `${selection.start.toFixed(3)}-${selection.end.toFixed(3)}` : ''
   const activeTime =
     asset && playheadState.assetId === asset.id
       ? playheadState.time
@@ -75,8 +81,31 @@ export function WaveformPlayer({ asset, playback, onAssetAnalysis, onPlaybackCha
   }, [onPlaybackChange])
 
   useEffect(() => {
+    onPlaybackEndRef.current = onPlaybackEnd
+  }, [onPlaybackEnd])
+
+  useEffect(() => {
+    loopModeRef.current = loopMode
+  }, [loopMode])
+
+  useEffect(() => {
     playbackRef.current = playback
   }, [playback])
+
+  useEffect(() => {
+    const audio = audioRef.current
+    if (!audio) return
+
+    const gain = gainFromDb(volumeDb)
+    const gainNode = ensureGainNode(audio, audioContextRef, mediaSourceRef, gainNodeRef)
+    if (gainNode) {
+      audio.volume = 1
+      gainNode.gain.value = gain
+      return
+    }
+
+    audio.volume = Math.min(1, gain)
+  }, [volumeDb, audioSource])
 
   useEffect(() => {
     const previousUrl = objectUrlRef.current
@@ -89,7 +118,7 @@ export function WaveformPlayer({ asset, playback, onAssetAnalysis, onPlaybackCha
     }
 
     let cancelled = false
-    const api = (window as WindowWithAudioLibrary).audioLibrary
+    const api = window.audioLibrary
 
     async function loadAudioFile() {
       if (!api?.readAudioFile || !assetId || !assetName || !assetPath) return
@@ -97,10 +126,14 @@ export function WaveformPlayer({ asset, playback, onAssetAnalysis, onPlaybackCha
       const audioBytes = await api.readAudioFile(assetPath)
       if (cancelled) return
 
-      const mimeType = getMimeType(assetName)
-      const objectUrl = URL.createObjectURL(new Blob([audioBytes], { type: mimeType }))
-      objectUrlRef.current = objectUrl
-      setAudioSourceState({ assetId, source: objectUrl })
+      if (!assetFileUrl) {
+        const mimeType = getMimeType(assetName)
+        const objectUrl = URL.createObjectURL(new Blob([audioBytes], { type: mimeType }))
+        objectUrlRef.current = objectUrl
+        setAudioSourceState({ assetId, source: objectUrl })
+      } else {
+        setAudioSourceState(null)
+      }
 
       const analysisResult = await analyzeAudio(audioBytes.slice(0))
       if (!cancelled && analysisResult) {
@@ -126,11 +159,13 @@ export function WaveformPlayer({ asset, playback, onAssetAnalysis, onPlaybackCha
         URL.revokeObjectURL(previousUrl)
       }
     }
-  }, [assetId, assetName, assetPath])
+  }, [assetFileUrl, assetId, assetName, assetPath])
 
   useEffect(() => {
     const audio = audioRef.current
     const previousPlaybackCommand = previousPlaybackCommandRef.current
+    const sourceChanged = previousAudioSourceRef.current !== audioSource
+    previousAudioSourceRef.current = audioSource
     const playbackCommandChanged =
       previousPlaybackCommand.assetId !== playback.assetId ||
       Math.abs(previousPlaybackCommand.currentTime - playback.currentTime) > 0.001
@@ -147,10 +182,15 @@ export function WaveformPlayer({ asset, playback, onAssetAnalysis, onPlaybackCha
       return
     }
 
+    if (sourceChanged) {
+      audio.load()
+      lastReportedTimeRef.current = null
+    }
+
     const selfReportedTime =
       lastReportedTimeRef.current !== null && Math.abs(playback.currentTime - lastReportedTimeRef.current) < 0.08
     const shouldSeek =
-      playbackCommandChanged &&
+      (playbackCommandChanged || sourceChanged) &&
       Number.isFinite(playback.currentTime) &&
       !selfReportedTime &&
       Math.abs(audio.currentTime - playback.currentTime) > 0.08
@@ -161,10 +201,9 @@ export function WaveformPlayer({ asset, playback, onAssetAnalysis, onPlaybackCha
     }
 
     if (playback.isPlaying) {
-      if (audio.paused) {
-        const playResult = audio.play()
-        if (playResult) playResult.catch(() => undefined)
-      }
+      audioContextRef.current?.resume().catch(() => undefined)
+      const playResult = audio.play()
+      if (playResult) playResult.catch(() => undefined)
     } else if (!audio.paused) {
       audio.pause()
     }
@@ -206,6 +245,18 @@ export function WaveformPlayer({ asset, playback, onAssetAnalysis, onPlaybackCha
       frame = requestAnimationFrame(tick)
     }
     const handleTimeUpdate = () => {
+      const currentSelection = selectionState
+      if (
+        loopModeRef.current === 'region' &&
+        currentSelection?.assetId === assetId &&
+        audio.currentTime >= currentSelection.selection.end
+      ) {
+        audio.currentTime = currentSelection.selection.start
+        updateLocalTime()
+        reportPlaybackTime(true)
+        return
+      }
+
       updateLocalTime()
       reportPlaybackTime(!audio.paused && !audio.ended)
     }
@@ -218,9 +269,30 @@ export function WaveformPlayer({ asset, playback, onAssetAnalysis, onPlaybackCha
       startAnimation()
     }
     const handleEnded = () => {
+      const currentLoopMode = loopModeRef.current
+      const currentSelection = selectionState
+      if (currentLoopMode === 'region' && currentSelection?.assetId === assetId) {
+        audio.currentTime = currentSelection.selection.start
+        updateLocalTime()
+        const playResult = audio.play()
+        if (playResult) playResult.catch(() => undefined)
+        reportPlaybackTime(true)
+        return
+      }
+
+      if (currentLoopMode === 'track') {
+        audio.currentTime = 0
+        updateLocalTime()
+        const playResult = audio.play()
+        if (playResult) playResult.catch(() => undefined)
+        reportPlaybackTime(true)
+        return
+      }
+
       updateLocalTime()
       reportPlaybackTime(false)
       cancelAnimationFrame(frame)
+      onPlaybackEndRef.current?.(assetId)
     }
 
     audio.addEventListener('timeupdate', handleTimeUpdate)
@@ -236,41 +308,7 @@ export function WaveformPlayer({ asset, playback, onAssetAnalysis, onPlaybackCha
       audio.removeEventListener('pause', handlePause)
       audio.removeEventListener('ended', handleEnded)
     }
-  }, [assetId])
-
-  useEffect(() => {
-    if (!assetId || !assetName || !selection || !decodedAudioRef.current) {
-      setClipPathState(null)
-      return
-    }
-
-    const api = (window as WindowWithAudioLibrary).audioLibrary
-    if (!api?.createAudioClip) return
-
-    let cancelled = false
-    const currentAssetId = assetId
-    const currentAssetName = assetName
-    const currentSelection = selection
-    const currentSelectionKey = selectionKey
-    const decodedAudio = decodedAudioRef.current
-    async function createClip() {
-      const wavBytes = encodeSelectionAsWav(decodedAudio, currentSelection)
-      const bytes = wavBytes.buffer.slice(wavBytes.byteOffset, wavBytes.byteOffset + wavBytes.byteLength) as ArrayBuffer
-      const path = await api?.createAudioClip?.({
-        fileName: makeSelectionFileName(currentAssetName),
-        bytes,
-      })
-      if (!cancelled && path) setClipPathState({ assetId: currentAssetId, key: currentSelectionKey, path })
-    }
-
-    createClip().catch(() => {
-      if (!cancelled) setClipPathState(null)
-    })
-
-    return () => {
-      cancelled = true
-    }
-  }, [assetId, assetName, selection, selectionKey])
+  }, [assetId, selectionState])
 
   const startPlaybackAt = (target: HTMLDivElement, clientX: number) => {
     if (!asset) return
@@ -340,18 +378,7 @@ export function WaveformPlayer({ asset, playback, onAssetAnalysis, onPlaybackCha
   const handleContextMenu = (event: MouseEvent<HTMLDivElement>) => {
     event.preventDefault()
     setSelectionState(null)
-    setClipPathState(null)
     suppressClickRef.current = true
-  }
-
-  const handleSelectionDragStart = (event: DragEvent<HTMLSpanElement>) => {
-    if (!asset || !selection) return
-    const clipPath = clipPathState?.assetId === asset.id && clipPathState.key === selectionKey ? clipPathState.path : null
-    if (!clipPath) {
-      event.preventDefault()
-      return
-    }
-    ;(window as WindowWithAudioLibrary).audioLibrary?.startDragFile?.(clipPath)
   }
 
   const selectionStyle = asset && selection ? getSelectionStyle(selection, asset.durationSeconds) : null
@@ -360,6 +387,19 @@ export function WaveformPlayer({ asset, playback, onAssetAnalysis, onPlaybackCha
     <section className="waveform-panel" aria-label="波形区域">
       <div className="waveform-meta">
         <strong>{asset?.name ?? '未选择文件'}</strong>
+        <label className="waveform-volume-control">
+          <span>{formatDb(volumeDb)}</span>
+          <input
+            aria-label="播放音量"
+            max="6"
+            min="-20"
+            onDoubleClick={() => setVolumeDb(0)}
+            onChange={(event) => setVolumeDb(Number(event.target.value))}
+            step="0.1"
+            type="range"
+            value={volumeDb}
+          />
+        </label>
         <span>
           {formatDuration(activeTime)} / {formatDuration(asset?.durationSeconds ?? 0)}
         </span>
@@ -388,8 +428,6 @@ export function WaveformPlayer({ asset, playback, onAssetAnalysis, onPlaybackCha
           <span
             aria-label="波形选区"
             className="waveform-selection"
-            draggable
-            onDragStart={handleSelectionDragStart}
             style={selectionStyle}
           />
         ) : null}
@@ -547,9 +585,46 @@ function getMimeType(fileName: string): string {
   return 'audio/wav'
 }
 
-function makeSelectionFileName(fileName: string): string {
-  const baseName = fileName.replace(/\.[^/.]+$/, '')
-  return `${baseName} selection.wav`
+function ensureGainNode(
+  audio: HTMLAudioElement,
+  audioContextRef: MutableRefObject<AudioContext | null>,
+  mediaSourceRef: MutableRefObject<MediaElementAudioSourceNode | null>,
+  gainNodeRef: MutableRefObject<GainNode | null>,
+): GainNode | null {
+  type AudioContextConstructor = new () => AudioContext
+  const audioWindow = window as Window & {
+    AudioContext?: AudioContextConstructor
+    webkitAudioContext?: AudioContextConstructor
+  }
+  const audioContextConstructor = audioWindow.AudioContext ?? audioWindow.webkitAudioContext
+  if (!audioContextConstructor) return null
+
+  if (!audioContextRef.current) {
+    audioContextRef.current = new audioContextConstructor()
+  }
+
+  if (typeof audioContextRef.current.createMediaElementSource !== 'function') return null
+
+  if (!mediaSourceRef.current) {
+    mediaSourceRef.current = audioContextRef.current.createMediaElementSource(audio)
+  }
+
+  if (!gainNodeRef.current) {
+    gainNodeRef.current = audioContextRef.current.createGain()
+    mediaSourceRef.current.connect(gainNodeRef.current)
+    gainNodeRef.current.connect(audioContextRef.current.destination)
+  }
+
+  return gainNodeRef.current
+}
+
+function gainFromDb(db: number): number {
+  return 10 ** (db / 20)
+}
+
+function formatDb(db: number): string {
+  if (Math.abs(db) < 0.05) return '0 dB'
+  return `${db > 0 ? '+' : ''}${db.toFixed(1).replace(/\.0$/, '')} dB`
 }
 
 function clampPeak(value: number): number {

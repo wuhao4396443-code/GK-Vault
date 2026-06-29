@@ -12,10 +12,11 @@ const MODES: { label: string; value: KeyMode }[] = [
 
 interface InspectorPanelProps {
   asset: AudioAsset | null
+  hasPendingChanges?: boolean
   onChange: (assetId: string, patch: AssetMetadataPatch) => void
 }
 
-export function InspectorPanel({ asset, onChange }: InspectorPanelProps) {
+export function InspectorPanel({ asset, hasPendingChanges = false, onChange }: InspectorPanelProps) {
   const update = (patch: AssetMetadataPatch) => {
     if (!asset) return
     onChange(asset.id, patch)
@@ -26,6 +27,7 @@ export function InspectorPanel({ asset, onChange }: InspectorPanelProps) {
       <div className="panel-heading">
         <div>
           <h2>元数据</h2>
+          {hasPendingChanges ? <span className="pending-metadata-status">未写入</span> : null}
         </div>
         <SlidersHorizontal aria-hidden="true" size={18} />
       </div>

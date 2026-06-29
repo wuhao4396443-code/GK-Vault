@@ -1,17 +1,17 @@
-const { app, BrowserWindow, dialog, ipcMain, nativeImage } = require('electron')
-const { Buffer } = require('node:buffer')
+const { app, BrowserWindow, dialog, ipcMain, screen, shell } = require('electron')
 const fs = require('node:fs/promises')
-const os = require('node:os')
 const path = require('node:path')
+const { pathToFileURL } = require('node:url')
 
 const AUDIO_FILE_EXTENSIONS = new Set(['.wav', '.aif', '.aiff', '.mp3', '.flac', '.ogg', '.m4a'])
-const DRAG_ICON_DATA_URL =
-  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAIElEQVR4AWP4//8/AyUYTFhYGJgYGBgYqKAgGgYGAB5xAhHNsxMRAAAAAElFTkSuQmCC'
+
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
 
 function createMainWindow() {
+  const defaultBounds = getWindowBoundsForPhysicalSize(2200, 1050)
   const mainWindow = new BrowserWindow({
-    width: 1000,
-    height: 600,
+    width: defaultBounds.width,
+    height: defaultBounds.height,
     minWidth: 1000,
     minHeight: 600,
     frame: false,
@@ -20,6 +20,7 @@ function createMainWindow() {
     backgroundColor: '#f5f7fb',
     autoHideMenuBar: true,
     webPreferences: {
+      autoplayPolicy: 'no-user-gesture-required',
       contextIsolation: true,
       nodeIntegration: false,
       preload: path.join(__dirname, 'preload.cjs'),
@@ -36,6 +37,15 @@ function createMainWindow() {
   mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'))
 }
 
+function getWindowBoundsForPhysicalSize(physicalWidth, physicalHeight) {
+  const display = screen.getPrimaryDisplay()
+  const scaleFactor = display.scaleFactor || 1
+  return {
+    width: Math.round(physicalWidth / scaleFactor),
+    height: Math.round(physicalHeight / scaleFactor),
+  }
+}
+
 ipcMain.handle('audio-library:select-folder', async () => {
   const result = await dialog.showOpenDialog({
     properties: ['openDirectory'],
@@ -49,27 +59,36 @@ ipcMain.handle('audio-library:select-folder', async () => {
   return scanAudioFolder(result.filePaths[0])
 })
 
+ipcMain.handle('audio-library:select-files', async () => {
+  const result = await dialog.showOpenDialog({
+    filters: [{ name: 'Audio', extensions: Array.from(AUDIO_FILE_EXTENSIONS).map((extension) => extension.slice(1)) }],
+    properties: ['openFile', 'multiSelections'],
+    title: '导入音频文件',
+  })
+
+  if (result.canceled || result.filePaths.length === 0) {
+    return []
+  }
+
+  return result.filePaths
+    .filter((filePath) => AUDIO_FILE_EXTENSIONS.has(path.extname(filePath).toLowerCase()))
+    .map((filePath) => ({
+      fileUrl: pathToFileURL(filePath).toString(),
+      name: path.basename(filePath),
+      path: filePath,
+      folderPath: path.basename(path.dirname(filePath)) || '导入文件',
+    }))
+})
+
 ipcMain.handle('audio-library:read-audio-file', async (_event, filePath) => {
   const fileBuffer = await fs.readFile(filePath)
   return fileBuffer.buffer.slice(fileBuffer.byteOffset, fileBuffer.byteOffset + fileBuffer.byteLength)
 })
 
-ipcMain.handle('audio-library:create-audio-clip', async (_event, clip) => {
-  const clipsDirectory = path.join(os.tmpdir(), 'gk-vault-clips')
-  await fs.mkdir(clipsDirectory, { recursive: true })
-
-  const safeFileName = sanitizeFileName(clip.fileName || 'selection.wav')
-  const filePath = path.join(clipsDirectory, `${Date.now()}-${safeFileName}`)
-  await fs.writeFile(filePath, Buffer.from(clip.bytes))
-  return filePath
-})
-
-ipcMain.on('audio-library:start-drag-file', (event, filePath) => {
-  if (!filePath) return
-  event.sender.startDrag({
-    file: filePath,
-    icon: nativeImage.createFromDataURL(DRAG_ICON_DATA_URL),
-  })
+ipcMain.handle('audio-library:locate-file', (_event, filePath) => {
+  if (!filePath || !path.isAbsolute(filePath)) return false
+  shell.showItemInFolder(filePath)
+  return true
 })
 
 ipcMain.handle('app-window:minimize', (event) => {
@@ -111,6 +130,7 @@ async function scanAudioFolder(rootPath) {
       const relativeDirectory = path.relative(rootPath, path.dirname(entryPath)).replaceAll(path.sep, '/')
       const rootFolderName = path.basename(rootPath)
       files.push({
+        fileUrl: pathToFileURL(entryPath).toString(),
         name: entry.name,
         path: entryPath,
         folderPath: [rootFolderName, relativeDirectory].filter(Boolean).join('/'),
@@ -120,17 +140,6 @@ async function scanAudioFolder(rootPath) {
 
   await walk(rootPath)
   return files
-}
-
-function sanitizeFileName(fileName) {
-  const safeName = Array.from(fileName)
-    .map((character) => {
-      const code = character.charCodeAt(0)
-      return code < 32 || /[<>:"/\\|?*]/.test(character) ? '_' : character
-    })
-    .join('')
-    .trim()
-  return safeName.toLowerCase().endsWith('.wav') ? safeName : `${safeName || 'selection'}.wav`
 }
 
 app.whenReady().then(() => {
