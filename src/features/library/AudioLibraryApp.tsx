@@ -1367,7 +1367,9 @@ function createPersistedAppState({
   libraries: AudioLibraryCollection[]
 }): PersistedAppState {
   const persistedLibraries = libraries.map((library) =>
-    library.id === activeLibraryId ? { ...library, assets, customTags, folderRoots } : library,
+    serializeLibraryForPersistence(
+      library.id === activeLibraryId ? { ...library, assets, customTags, folderRoots } : library,
+    ),
   )
 
   return {
@@ -1377,13 +1379,44 @@ function createPersistedAppState({
     columnWidths,
     interfaceMode,
     isRatingSortActive,
-    libraries: persistedLibraries.length > 0 ? persistedLibraries : [{ id: DEFAULT_LIBRARY_ID, name: 'Library', assets, customTags, folderRoots }],
+    libraries: persistedLibraries.length > 0
+      ? persistedLibraries
+      : [serializeLibraryForPersistence({ id: DEFAULT_LIBRARY_ID, name: 'Library', assets, customTags, folderRoots })],
     loopMode,
     pendingMetadataPatches,
     sortMode,
     visibleColumns,
     visiblePanels,
     volumeDb,
+  }
+}
+
+function serializeLibraryForPersistence(library: AudioLibraryCollection): AudioLibraryCollection {
+  return {
+    ...library,
+    assets: library.assets.map(serializeAssetForPersistence),
+  }
+}
+
+function serializeAssetForPersistence(asset: AudioAsset): AudioAsset {
+  return {
+    id: asset.id,
+    fileUrl: asset.fileUrl,
+    name: asset.name,
+    path: asset.path,
+    folderPath: asset.folderPath,
+    durationSeconds: asset.durationSeconds,
+    bpm: asset.bpm,
+    keyTonic: asset.keyTonic,
+    keyMode: asset.keyMode,
+    composer: asset.composer,
+    tags: asset.tags,
+    sceneCategories: asset.sceneCategories,
+    styleCategories: asset.styleCategories,
+    rating: asset.rating,
+    sampleRate: asset.sampleRate,
+    channels: asset.channels,
+    waveformPeaks: [],
   }
 }
 

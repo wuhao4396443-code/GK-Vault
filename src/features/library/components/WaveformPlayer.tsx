@@ -272,7 +272,6 @@ export function WaveformPlayer({
       }
 
       updateLocalTime()
-      reportPlaybackTime(!audio.paused && !audio.ended)
     }
     const handlePause = () => {
       updateLocalTime()

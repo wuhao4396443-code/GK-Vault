@@ -145,6 +145,20 @@ describe('WaveformPlayer', () => {
     expect((screen.getByLabelText('播放位置') as HTMLElement).style.left).toBe('25%')
   })
 
+  it('keeps ordinary playback time updates local to avoid rerendering the whole app', () => {
+    const onPlaybackChange = vi.fn()
+    const { container } = render(
+      <WaveformPlayer asset={asset} playback={{ assetId: 'pulse', currentTime: 0, isPlaying: true }} onPlaybackChange={onPlaybackChange} />,
+    )
+    const audio = container.querySelector('audio') as HTMLAudioElement
+    Object.defineProperty(audio, 'currentTime', { configurable: true, writable: true, value: 30 })
+
+    fireEvent.timeUpdate(audio)
+
+    expect(onPlaybackChange).not.toHaveBeenCalled()
+    expect((screen.getByLabelText('播放位置') as HTMLElement).style.left).toBe('25%')
+  })
+
   it('loops the selected region when region loop mode is enabled', () => {
     let playback: PlaybackState = {
       assetId: 'pulse',
