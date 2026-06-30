@@ -46,7 +46,7 @@ export type WaveformPeaks = number[] | WaveformChannelPeaks[]
 
 export type LibraryView = { kind: 'library' } | { kind: 'custom-tag'; tag: string }
 
-export type AssetColumnKey = 'cover' | 'name' | 'bpm' | 'key' | 'duration' | 'composer' | 'scene' | 'style' | 'rating'
+export type AssetColumnKey = 'cover' | 'name' | 'bpm' | 'key' | 'duration' | 'composer' | 'tags' | 'scene' | 'style' | 'rating'
 
 export interface AssetFilterState {
   selectedFolder: string

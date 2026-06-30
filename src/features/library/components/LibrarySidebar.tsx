@@ -48,7 +48,7 @@ export function LibrarySidebar({
   onToggleStyleCategory,
 }: LibrarySidebarProps) {
   const [draftTag, setDraftTag] = useState('')
-  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set())
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => new Set())
   const countForTag = (tag: string) => assets.filter((asset) => asset.tags.some((assetTag) => assetTag === tag)).length
 
   const createTag = () => {
@@ -57,7 +57,7 @@ export function LibrarySidebar({
   }
 
   const toggleFolder = (folderPath: string) => {
-    setCollapsedFolders((currentFolders) => {
+    setExpandedFolders((currentFolders) => {
       const nextFolders = new Set(currentFolders)
       if (nextFolders.has(folderPath)) {
         nextFolders.delete(folderPath)
@@ -70,125 +70,129 @@ export function LibrarySidebar({
 
   return (
     <aside className="library-sidebar" aria-label="素材库导航">
-      <div className="panel-heading">
-        <div>
-          <h2>文件夹</h2>
-        </div>
-        <div className="panel-actions">
-          <button aria-label="导入到文件夹树" className="icon-button" onClick={onImportFolder} title="导入文件夹" type="button">
-            <FolderPlus aria-hidden="true" size={14} />
-          </button>
-          <button
-            aria-label="移除所选文件夹"
-            className="icon-button"
-            disabled={selectedFolder === ROOT_FOLDER}
-            onClick={onRemoveSelectedFolder}
-            title="仅从素材库移除，不删除磁盘文件"
-            type="button"
-          >
-            <Trash2 aria-hidden="true" size={14} />
-          </button>
-          <Library aria-hidden="true" size={18} />
-        </div>
-      </div>
-
-      <nav className="folder-list" aria-label="文件夹" role="tree">
-        <FolderTreeButton
-          count={assets.length}
-          depth={0}
-          name={ROOT_FOLDER}
-          onSelect={onSelectFolder}
-          path={ROOT_FOLDER}
-          selectedFolder={selectedFolder}
-        />
-        {folderTree.map((folder) => (
-          <FolderTreeBranch
-            collapsedFolders={collapsedFolders}
-            folder={folder}
-            key={folder.path}
-            onSelect={onSelectFolder}
-            onToggle={toggleFolder}
-            selectedFolder={selectedFolder}
-          />
-        ))}
-      </nav>
-
-      <div className="sidebar-section">
-        <div className="sidebar-section-title">自定义标签</div>
-        <div className="tag-create-row">
-          <input
-            aria-label="新建自定义标签"
-            onChange={(event) => setDraftTag(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') createTag()
-            }}
-            placeholder="新建标签"
-            type="text"
-            value={draftTag}
-          />
-          <button aria-label="创建标签" className="icon-button" onClick={createTag} type="button">
-            <Plus aria-hidden="true" size={14} />
-          </button>
-        </div>
-        <button
-          className={`filter-chip wide${libraryView.kind === 'library' ? ' selected' : ''}`}
-          onClick={() => onSelectLibraryView({ kind: 'library' })}
-          type="button"
-        >
-          Library <span>{assets.length}</span>
-        </button>
-        <div className="chip-cloud">
-          {customTags.map((tag) => (
-            <button
-              className={`filter-chip${libraryView.kind === 'custom-tag' && libraryView.tag === tag ? ' selected' : ''}`}
-              key={tag}
+      <div className="tag-filter-section">
+        <div className="sidebar-section">
+          <div className="sidebar-section-title">自定义标签</div>
+          <div className="tag-create-row">
+            <input
+              aria-label="新建自定义标签"
+              onChange={(event) => setDraftTag(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === 'Backspace' || event.key === 'Delete') {
-                  event.preventDefault()
-                  onRemoveCustomTag(tag)
-                }
+                if (event.key === 'Enter') createTag()
               }}
-              onClick={() => onSelectLibraryView({ kind: 'custom-tag', tag })}
-              type="button"
-            >
-              {tag} <span>{countForTag(tag)}</span>
+              placeholder="新建标签"
+              type="text"
+              value={draftTag}
+            />
+            <button aria-label="创建标签" className="icon-button" onClick={createTag} type="button">
+              <Plus aria-hidden="true" size={14} />
             </button>
-          ))}
+          </div>
+          <div className="chip-cloud">
+            {customTags.map((tag) => {
+              const selected = libraryView.kind === 'custom-tag' && libraryView.tag === tag
+              return (
+                <span className={`custom-tag-chip${selected ? ' selected' : ''}`} key={tag}>
+                  <button
+                    aria-label={`筛选自定义标签 ${tag}`}
+                    aria-pressed={selected}
+                    className={`filter-chip custom-tag-select${selected ? ' selected' : ''}`}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Backspace' || event.key === 'Delete') {
+                        event.preventDefault()
+                        onRemoveCustomTag(tag)
+                      }
+                    }}
+                    onClick={() => onSelectLibraryView(selected ? { kind: 'library' } : { kind: 'custom-tag', tag })}
+                    type="button"
+                  >
+                    {tag} <span>{countForTag(tag)}</span>
+                  </button>
+                  <button
+                    aria-label={`删除自定义标签 ${tag}`}
+                    className="custom-tag-delete"
+                    onClick={() => onRemoveCustomTag(tag)}
+                    title="删除标签"
+                    type="button"
+                  >
+                    <Trash2 aria-hidden="true" size={12} />
+                  </button>
+                </span>
+              )
+            })}
+          </div>
+        </div>
+
+        <div className="sidebar-section">
+          <div className="sidebar-section-title">功能</div>
+          <div className="chip-cloud">
+            {SCENE_CATEGORY_OPTIONS.map((option) => (
+              <button
+                aria-label={`筛选功能 ${option.label}`}
+                className={`filter-chip${sceneFilters.includes(option.value) ? ' selected' : ''}`}
+                key={option.value}
+                onClick={() => onToggleSceneCategory(option.value)}
+                type="button"
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="sidebar-section">
+          <div className="sidebar-section-title">风格</div>
+          <div className="chip-cloud">
+            {STYLE_CATEGORY_OPTIONS.map((option) => (
+              <button
+                aria-label={`筛选风格 ${option.label}`}
+                className={`filter-chip${styleFilters.includes(option.value) ? ' selected' : ''}`}
+                key={option.value}
+                onClick={() => onToggleStyleCategory(option.value)}
+                type="button"
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      <div className="sidebar-section">
-        <div className="sidebar-section-title">功能</div>
-        <div className="chip-cloud">
-          {SCENE_CATEGORY_OPTIONS.map((option) => (
+      <div className="folder-section">
+        <div className="panel-heading">
+          <div>
+            <h2>文件夹</h2>
+          </div>
+          <div className="panel-actions">
+            <button aria-label="导入到文件夹树" className="icon-button" onClick={onImportFolder} title="导入文件夹" type="button">
+              <FolderPlus aria-hidden="true" size={14} />
+            </button>
             <button
-              aria-label={`筛选功能 ${option.label}`}
-              className={`filter-chip${sceneFilters.includes(option.value) ? ' selected' : ''}`}
-              key={option.value}
-              onClick={() => onToggleSceneCategory(option.value)}
+              aria-label="移除所选文件夹"
+              className="icon-button"
+              disabled={selectedFolder === ROOT_FOLDER}
+              onClick={onRemoveSelectedFolder}
+              title="仅从素材库移除，不删除磁盘文件"
               type="button"
             >
-              {option.label}
+              <Trash2 aria-hidden="true" size={14} />
             </button>
-          ))}
+            <Library aria-hidden="true" size={18} />
+          </div>
         </div>
-      </div>
 
-      <div className="sidebar-section">
-        <div className="sidebar-section-title">风格</div>
-        <div className="chip-cloud">
-          {STYLE_CATEGORY_OPTIONS.map((option) => (
-            <button
-              aria-label={`筛选风格 ${option.label}`}
-              className={`filter-chip${styleFilters.includes(option.value) ? ' selected' : ''}`}
-              key={option.value}
-              onClick={() => onToggleStyleCategory(option.value)}
-              type="button"
-            >
-              {option.label}
-            </button>
+        <nav className="folder-list" aria-label="文件夹" role="tree">
+          {folderTree.map((folder) => (
+            <FolderTreeBranch
+              expandedFolders={expandedFolders}
+              folder={folder}
+              key={folder.path}
+              onSelect={onSelectFolder}
+              onToggle={toggleFolder}
+              selectedFolder={selectedFolder}
+            />
           ))}
-        </div>
+        </nav>
       </div>
 
     </aside>
@@ -196,15 +200,15 @@ export function LibrarySidebar({
 }
 
 interface FolderTreeBranchProps {
-  collapsedFolders: Set<string>
+  expandedFolders: Set<string>
   folder: FolderTreeNode
   selectedFolder: string
   onSelect: (folder: string) => void
   onToggle: (folder: string) => void
 }
 
-function FolderTreeBranch({ collapsedFolders, folder, selectedFolder, onSelect, onToggle }: FolderTreeBranchProps) {
-  const collapsed = collapsedFolders.has(folder.path)
+function FolderTreeBranch({ expandedFolders, folder, selectedFolder, onSelect, onToggle }: FolderTreeBranchProps) {
+  const collapsed = folder.children.length > 0 && !expandedFolders.has(folder.path)
   return (
     <>
       <FolderTreeButton
@@ -222,7 +226,7 @@ function FolderTreeBranch({ collapsedFolders, folder, selectedFolder, onSelect, 
         ? null
         : folder.children.map((child) => (
             <FolderTreeBranch
-              collapsedFolders={collapsedFolders}
+              expandedFolders={expandedFolders}
               folder={child}
               key={child.path}
               onSelect={onSelect}

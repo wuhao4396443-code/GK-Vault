@@ -1,4 +1,6 @@
 const { app, BrowserWindow, dialog, ipcMain, screen, shell } = require('electron')
+const { Buffer } = require('node:buffer')
+const fsSync = require('node:fs')
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
@@ -59,6 +61,21 @@ ipcMain.handle('audio-library:select-folder', async () => {
   return scanAudioFolder(result.filePaths[0])
 })
 
+ipcMain.handle('audio-library:scan-folders', async (_event, rootPaths) => {
+  if (!Array.isArray(rootPaths)) return []
+
+  const files = []
+  for (const rootPath of rootPaths) {
+    if (!rootPath || !path.isAbsolute(rootPath)) continue
+    try {
+      files.push(...(await scanAudioFolder(rootPath)))
+    } catch {
+      // Ignore unavailable roots and keep the rest of the library scan moving.
+    }
+  }
+  return files
+})
+
 ipcMain.handle('audio-library:select-files', async () => {
   const result = await dialog.showOpenDialog({
     filters: [{ name: 'Audio', extensions: Array.from(AUDIO_FILE_EXTENSIONS).map((extension) => extension.slice(1)) }],
@@ -85,10 +102,57 @@ ipcMain.handle('audio-library:read-audio-file', async (_event, filePath) => {
   return fileBuffer.buffer.slice(fileBuffer.byteOffset, fileBuffer.byteOffset + fileBuffer.byteLength)
 })
 
+ipcMain.handle('audio-library:read-audio-file-slice', async (_event, filePath, start = 0, length = 8 * 1024 * 1024) => {
+  const fileHandle = await fs.open(filePath, 'r')
+  try {
+    const stats = await fileHandle.stat()
+    const safeStart = Math.max(0, Math.min(Number(start) || 0, stats.size))
+    const safeLength = Math.max(0, Math.min(Number(length) || 0, stats.size - safeStart))
+    const buffer = Buffer.alloc(safeLength)
+    const result = await fileHandle.read(buffer, 0, safeLength, safeStart)
+    const readBuffer = buffer.subarray(0, result.bytesRead)
+    return readBuffer.buffer.slice(readBuffer.byteOffset, readBuffer.byteOffset + readBuffer.byteLength)
+  } finally {
+    await fileHandle.close()
+  }
+})
+
 ipcMain.handle('audio-library:locate-file', (_event, filePath) => {
   if (!filePath || !path.isAbsolute(filePath)) return false
   shell.showItemInFolder(filePath)
   return true
+})
+
+ipcMain.handle('app-state:load', async () => {
+  try {
+    const statePath = getStateFilePath()
+    const stateText = await fs.readFile(statePath, 'utf8')
+    return JSON.parse(stateText)
+  } catch {
+    return null
+  }
+})
+
+ipcMain.handle('app-state:save', async (_event, state) => {
+  const statePath = getStateFilePath()
+  const temporaryPath = `${statePath}.tmp`
+  await fs.mkdir(path.dirname(statePath), { recursive: true })
+  await fs.writeFile(temporaryPath, JSON.stringify(state, null, 2), 'utf8')
+  await fs.rename(temporaryPath, statePath)
+  return true
+})
+
+ipcMain.on('app-state:save-sync', (event, state) => {
+  try {
+    const statePath = getStateFilePath()
+    const temporaryPath = `${statePath}.tmp`
+    fsSync.mkdirSync(path.dirname(statePath), { recursive: true })
+    fsSync.writeFileSync(temporaryPath, JSON.stringify(state, null, 2), 'utf8')
+    fsSync.renameSync(temporaryPath, statePath)
+    event.returnValue = true
+  } catch {
+    event.returnValue = false
+  }
 })
 
 ipcMain.handle('app-window:minimize', (event) => {
@@ -113,7 +177,12 @@ async function scanAudioFolder(rootPath) {
   const files = []
 
   async function walk(currentPath) {
-    const entries = await fs.readdir(currentPath, { withFileTypes: true })
+    let entries
+    try {
+      entries = await fs.readdir(currentPath, { withFileTypes: true })
+    } catch {
+      return
+    }
 
     for (const entry of entries) {
       const entryPath = path.join(currentPath, entry.name)
@@ -134,12 +203,17 @@ async function scanAudioFolder(rootPath) {
         name: entry.name,
         path: entryPath,
         folderPath: [rootFolderName, relativeDirectory].filter(Boolean).join('/'),
+        importRootPath: rootPath,
       })
     }
   }
 
   await walk(rootPath)
   return files
+}
+
+function getStateFilePath() {
+  return path.join(app.getPath('userData'), 'gk-vault-state.json')
 }
 
 app.whenReady().then(() => {

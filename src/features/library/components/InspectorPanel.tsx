@@ -12,14 +12,20 @@ const MODES: { label: string; value: KeyMode }[] = [
 
 interface InspectorPanelProps {
   asset: AudioAsset | null
+  customTags?: string[]
   hasPendingChanges?: boolean
   onChange: (assetId: string, patch: AssetMetadataPatch) => void
 }
 
-export function InspectorPanel({ asset, hasPendingChanges = false, onChange }: InspectorPanelProps) {
+export function InspectorPanel({ asset, customTags = [], hasPendingChanges = false, onChange }: InspectorPanelProps) {
   const update = (patch: AssetMetadataPatch) => {
     if (!asset) return
     onChange(asset.id, patch)
+  }
+
+  const toggleCustomTag = (tag: string) => {
+    if (!asset) return
+    update({ tags: toggleArrayValue(asset.tags, tag) })
   }
 
   return (
@@ -111,6 +117,26 @@ export function InspectorPanel({ asset, hasPendingChanges = false, onChange }: I
               value={asset.composer}
             />
           </label>
+
+          {customTags.length > 0 ? (
+            <div aria-label="自定义标签" className="field-group" role="group">
+              <span className="field-group-label">自定义标签</span>
+              <div className="chip-cloud inspector-chip-cloud">
+                {customTags.map((tag) => (
+                  <button
+                    aria-label={`元数据自定义标签 ${tag}`}
+                    aria-pressed={asset.tags.includes(tag)}
+                    className={`filter-chip${asset.tags.includes(tag) ? ' selected' : ''}`}
+                    key={tag}
+                    onClick={() => toggleCustomTag(tag)}
+                    type="button"
+                  >
+                    {tag}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
 
           <div aria-label="功能分类" className="field-group" role="group">
             <span className="field-group-label">功能分类</span>

@@ -871,7 +871,11 @@ h2 {
 }
 
 .library-sidebar {
-  overflow-y: auto;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  overflow: hidden;
 }
 
 .main-column {
@@ -988,6 +992,37 @@ h2 {
   margin-top: 12px;
 }
 
+.tag-filter-section {
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.tag-filter-section > .sidebar-section:first-child {
+  margin-top: 0;
+}
+
+.folder-section {
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  padding-top: 10px;
+  border-top: 1px solid #dbe3ee;
+  overflow: hidden;
+}
+
+.folder-section .folder-list {
+  min-height: 0;
+  align-content: start;
+  grid-auto-rows: min-content;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.folder-section .folder-item {
+  align-self: start;
+}
+
 .sidebar-section-title {
   margin-bottom: 6px;
   font-weight: 800;
@@ -1059,6 +1094,41 @@ h2 {
   opacity: 0.72;
 }
 
+.virtual-spacer-row td {
+  padding: 0;
+  border: 0;
+}
+
+.custom-tag-chip {
+  max-width: 100%;
+  display: inline-flex;
+  align-items: stretch;
+}
+
+.custom-tag-select {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.custom-tag-delete {
+  width: 24px;
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #d8e1ed;
+  border-left: 0;
+  border-radius: 0 999px 999px 0;
+  background: #fff;
+  color: #667085;
+}
+
+.custom-tag-chip.selected .custom-tag-delete {
+  border-color: #111827;
+  background: #111827;
+  color: #fff;
+}
+
 .rating-filter-row,
 .rating-editor {
   display: flex;
@@ -1123,6 +1193,10 @@ h2 {
 
 .asset-col-composer {
   width: var(--asset-composer-column-width);
+}
+
+.asset-col-tags {
+  width: var(--asset-tags-column-width);
 }
 
 .asset-col-scene {
@@ -1498,6 +1572,37 @@ h2 {
   background: #f7f9fc;
 }
 
+.filter-status-bar {
+  gap: 7px;
+}
+
+.filter-status-title {
+  color: #667085;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.active-filter-chip,
+.active-filter-empty {
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border: 1px solid #111827;
+  border-radius: 999px;
+  background: #111827;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.active-filter-empty {
+  border-color: #d8e1ed;
+  background: #fff;
+  color: #98a2b3;
+  font-weight: 700;
+}
+
 .view-tab {
   height: 26px;
   padding: 0 12px;
@@ -1542,6 +1647,109 @@ h2 {
 
 .scan-progress strong {
   color: #00875a;
+}
+
+.library-manager-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  background: rgba(15, 23, 42, 0.18);
+}
+
+.library-manager-window {
+  width: min(520px, calc(100vw - 64px));
+  max-height: min(620px, calc(100vh - 64px));
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid #cad6e4;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.22);
+}
+
+.library-manager-header,
+.library-create-row,
+.library-manager-item {
+  display: flex;
+  align-items: center;
+}
+
+.library-manager-header {
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.library-create-row {
+  gap: 8px;
+}
+
+.library-create-row input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid #d8e1ed;
+  border-radius: 7px;
+  color: #101828;
+  font-size: 12px;
+}
+
+.library-manager-list {
+  min-height: 0;
+  display: grid;
+  gap: 7px;
+  overflow: auto;
+}
+
+.library-manager-item {
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid #e4eaf2;
+  border-radius: 7px;
+  background: #fbfcfe;
+}
+
+.library-manager-item.active {
+  border-color: #9bbff0;
+  background: #eaf2ff;
+}
+
+.library-manager-item > div {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 2px;
+}
+
+.library-manager-item strong,
+.library-manager-item span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library-manager-item strong {
+  color: #101828;
+  font-size: 13px;
+}
+
+.library-manager-item span {
+  color: #667085;
+  font-size: 11px;
+}
+
+.toolbar-button.danger {
+  border-color: #ffd0d0;
+  color: #b42318;
+}
+
+.toolbar-button.danger:hover {
+  background: #fff1f1;
 }
 
 .workstation-grid {

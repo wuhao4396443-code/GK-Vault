@@ -10,9 +10,11 @@ interface WaveformPlayerProps {
   asset: AudioAsset | null
   loopMode?: LoopMode
   playback: PlaybackState
+  volumeDb?: number
   onPlaybackEnd?: (assetId: string) => void
   onPlaybackChange: (playback: PlaybackState) => void
   onAssetAnalysis?: (assetId: string, patch: AssetMetadataPatch) => void
+  onVolumeDbChange?: (volumeDb: number) => void
 }
 
 interface SelectionRange {
@@ -32,7 +34,9 @@ export function WaveformPlayer({
   onAssetAnalysis,
   onPlaybackChange,
   onPlaybackEnd,
+  onVolumeDbChange,
   playback,
+  volumeDb,
 }: WaveformPlayerProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const audioContextRef = useRef<AudioContext | null>(null)
@@ -56,7 +60,7 @@ export function WaveformPlayer({
     assetId: null,
     time: 0,
   })
-  const [volumeDb, setVolumeDb] = useState(0)
+  const [localVolumeDb, setLocalVolumeDb] = useState(0)
   const assetId = asset?.id
   const assetFileUrl = asset?.fileUrl
   const assetName = asset?.name
@@ -71,6 +75,16 @@ export function WaveformPlayer({
         ? playback.currentTime
         : 0
   const waveformChannels = useMemo(() => normalizeWaveformPeaks(asset?.waveformPeaks ?? []), [asset?.waveformPeaks])
+  const activeVolumeDb = volumeDb ?? localVolumeDb
+
+  const updateVolumeDb = (nextVolumeDb: number) => {
+    if (onVolumeDbChange) {
+      onVolumeDbChange(nextVolumeDb)
+      return
+    }
+
+    setLocalVolumeDb(nextVolumeDb)
+  }
 
   useEffect(() => {
     onAssetAnalysisRef.current = onAssetAnalysis
@@ -96,7 +110,7 @@ export function WaveformPlayer({
     const audio = audioRef.current
     if (!audio) return
 
-    const gain = gainFromDb(volumeDb)
+    const gain = gainFromDb(activeVolumeDb)
     const gainNode = ensureGainNode(audio, audioContextRef, mediaSourceRef, gainNodeRef)
     if (gainNode) {
       audio.volume = 1
@@ -105,7 +119,7 @@ export function WaveformPlayer({
     }
 
     audio.volume = Math.min(1, gain)
-  }, [volumeDb, audioSource])
+  }, [activeVolumeDb, audioSource])
 
   useEffect(() => {
     const previousUrl = objectUrlRef.current
@@ -388,16 +402,16 @@ export function WaveformPlayer({
       <div className="waveform-meta">
         <strong>{asset?.name ?? '未选择文件'}</strong>
         <label className="waveform-volume-control">
-          <span>{formatDb(volumeDb)}</span>
+          <span>{formatDb(activeVolumeDb)}</span>
           <input
             aria-label="播放音量"
             max="6"
             min="-20"
-            onDoubleClick={() => setVolumeDb(0)}
-            onChange={(event) => setVolumeDb(Number(event.target.value))}
+            onDoubleClick={() => updateVolumeDb(0)}
+            onChange={(event) => updateVolumeDb(Number(event.target.value))}
             step="0.1"
             type="range"
-            value={volumeDb}
+            value={activeVolumeDb}
           />
         </label>
         <span>

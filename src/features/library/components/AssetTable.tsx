@@ -8,12 +8,15 @@ import {
   type SceneCategory,
   type StyleCategory,
 } from '../types'
+import { DEFAULT_ASSET_COLUMN_WIDTHS, type AssetColumnWidths } from '../columnSettings'
 
 interface AssetTableProps {
   assets: AudioAsset[]
   selectedAssetId: string | null
   visibleColumns?: AssetColumnKey[]
+  columnWidths?: AssetColumnWidths
   ratingSortActive?: boolean
+  onColumnWidthsChange?: (widths: AssetColumnWidths) => void
   onDropFiles?: (files: FileList) => void
   onLocateAsset?: (asset: AudioAsset) => void
   onSelectAsset: (assetId: string) => void
@@ -27,6 +30,7 @@ const DEFAULT_VISIBLE_COLUMNS: AssetColumnKey[] = [
   'bpm',
   'key',
   'composer',
+  'tags',
   'scene',
   'style',
   'rating',
@@ -35,20 +39,14 @@ const DEFAULT_VISIBLE_COLUMNS: AssetColumnKey[] = [
 
 type ResizableColumnKey = AssetColumnKey
 
-const INITIAL_COLUMN_WIDTHS: Record<ResizableColumnKey, number> = {
-  bpm: 8,
-  composer: 12,
-  cover: 5,
-  duration: 7,
-  key: 9,
-  name: 32,
-  rating: 8,
-  scene: 11,
-  style: 11,
-}
+const VIRTUAL_ROW_THRESHOLD = 250
+const VIRTUAL_ROW_HEIGHT = 34
+const VIRTUAL_OVERSCAN_ROWS = 12
 
 export function AssetTable({
   assets,
+  columnWidths,
+  onColumnWidthsChange,
   onDropFiles,
   onLocateAsset,
   onRateAsset,
@@ -59,32 +57,60 @@ export function AssetTable({
   visibleColumns = DEFAULT_VISIBLE_COLUMNS,
 }: AssetTableProps) {
   const tableRef = useRef<HTMLTableElement | null>(null)
-  const [columnWidths, setColumnWidths] = useState(INITIAL_COLUMN_WIDTHS)
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
+  const [localColumnWidths, setLocalColumnWidths] = useState(DEFAULT_ASSET_COLUMN_WIDTHS)
   const [contextMenu, setContextMenu] = useState<{ asset: AudioAsset; x: number; y: number } | null>(null)
+  const [virtualViewport, setVirtualViewport] = useState({ height: 520, scrollTop: 0 })
+  const activeColumnWidths = columnWidths ?? localColumnWidths
   const hasColumn = (column: AssetColumnKey) => visibleColumns.includes(column)
+  const virtualRowsEnabled = assets.length > VIRTUAL_ROW_THRESHOLD
+  const visibleColumnCount = Math.max(1, visibleColumns.length)
+  const rawFirstVirtualRow = virtualRowsEnabled
+    ? Math.max(0, Math.floor(virtualViewport.scrollTop / VIRTUAL_ROW_HEIGHT) - VIRTUAL_OVERSCAN_ROWS)
+    : 0
+  const virtualRowCount = virtualRowsEnabled
+    ? Math.ceil(virtualViewport.height / VIRTUAL_ROW_HEIGHT) + VIRTUAL_OVERSCAN_ROWS * 2
+    : assets.length
+  const firstVirtualRow = virtualRowsEnabled
+    ? Math.min(rawFirstVirtualRow, Math.max(0, assets.length - virtualRowCount))
+    : 0
+  const lastVirtualRow = virtualRowsEnabled ? Math.min(assets.length, firstVirtualRow + virtualRowCount) : assets.length
+  const renderedAssets = virtualRowsEnabled ? assets.slice(firstVirtualRow, lastVirtualRow) : assets
+  const topSpacerHeight = virtualRowsEnabled ? firstVirtualRow * VIRTUAL_ROW_HEIGHT : 0
+  const bottomSpacerHeight = virtualRowsEnabled ? Math.max(0, (assets.length - lastVirtualRow) * VIRTUAL_ROW_HEIGHT) : 0
   const columnStyle = {
-    '--asset-bpm-column-width': `${columnWidths.bpm}%`,
-    '--asset-composer-column-width': `${columnWidths.composer}%`,
-    '--asset-cover-column-width': `${columnWidths.cover}%`,
-    '--asset-duration-column-width': `${columnWidths.duration}%`,
-    '--asset-key-column-width': `${columnWidths.key}%`,
-    '--asset-name-column-width': `${columnWidths.name}%`,
-    '--asset-rating-column-width': `${columnWidths.rating}%`,
-    '--asset-scene-column-width': `${columnWidths.scene}%`,
-    '--asset-style-column-width': `${columnWidths.style}%`,
+    '--asset-bpm-column-width': `${activeColumnWidths.bpm}%`,
+    '--asset-composer-column-width': `${activeColumnWidths.composer}%`,
+    '--asset-cover-column-width': `${activeColumnWidths.cover}%`,
+    '--asset-duration-column-width': `${activeColumnWidths.duration}%`,
+    '--asset-key-column-width': `${activeColumnWidths.key}%`,
+    '--asset-name-column-width': `${activeColumnWidths.name}%`,
+    '--asset-rating-column-width': `${activeColumnWidths.rating}%`,
+    '--asset-scene-column-width': `${activeColumnWidths.scene}%`,
+    '--asset-style-column-width': `${activeColumnWidths.style}%`,
+    '--asset-tags-column-width': `${activeColumnWidths.tags}%`,
   } as CSSProperties
+
+  const updateColumnWidths = (updater: (widths: AssetColumnWidths) => AssetColumnWidths) => {
+    if (onColumnWidthsChange) {
+      onColumnWidthsChange(updater(activeColumnWidths))
+      return
+    }
+
+    setLocalColumnWidths(updater)
+  }
 
   const startColumnResize = (column: ResizableColumnKey, event: PointerEvent<HTMLSpanElement>) => {
     event.preventDefault()
     event.stopPropagation()
 
     const startX = event.clientX
-    const startWidth = columnWidths[column]
+    const startWidth = activeColumnWidths[column]
     const tableWidth = tableRef.current?.getBoundingClientRect().width ?? 1
 
     const handlePointerMove = (moveEvent: globalThis.PointerEvent) => {
       const delta = ((moveEvent.clientX - startX) / tableWidth) * 100
-      setColumnWidths((currentWidths) => ({
+      updateColumnWidths((currentWidths) => ({
         ...currentWidths,
         [column]: clampColumnWidth(startWidth + delta, column),
       }))
@@ -113,6 +139,25 @@ export function AssetTable({
     }
   }, [contextMenu])
 
+  useEffect(() => {
+    const scrollContainer = scrollContainerRef.current
+    if (!scrollContainer) return
+
+    const updateViewportHeight = () => {
+      setVirtualViewport((currentViewport) => ({
+        ...currentViewport,
+        height: scrollContainer.clientHeight || currentViewport.height,
+      }))
+    }
+
+    updateViewportHeight()
+
+    if (!window.ResizeObserver) return
+    const resizeObserver = new ResizeObserver(updateViewportHeight)
+    resizeObserver.observe(scrollContainer)
+    return () => resizeObserver.disconnect()
+  }, [])
+
   return (
     <section
       className="asset-table-panel"
@@ -134,7 +179,18 @@ export function AssetTable({
         <span className="asset-count">{assets.length} 个文件</span>
       </div>
 
-      <div className="table-scroll">
+      <div
+        className="table-scroll"
+        onScroll={(event) => {
+          if (!virtualRowsEnabled) return
+          const { clientHeight, scrollTop } = event.currentTarget
+          setVirtualViewport((currentViewport) => ({
+            height: clientHeight || currentViewport.height,
+            scrollTop,
+          }))
+        }}
+        ref={scrollContainerRef}
+      >
         <table aria-label="音频列表" className="asset-table" ref={tableRef} style={columnStyle}>
           <colgroup>
             {hasColumn('cover') ? <col className="asset-col-cover" /> : null}
@@ -142,6 +198,7 @@ export function AssetTable({
             {hasColumn('bpm') ? <col className="asset-col-bpm" /> : null}
             {hasColumn('key') ? <col className="asset-col-key" /> : null}
             {hasColumn('composer') ? <col className="asset-col-composer" /> : null}
+            {hasColumn('tags') ? <col className="asset-col-tags" /> : null}
             {hasColumn('scene') ? <col className="asset-col-scene" /> : null}
             {hasColumn('style') ? <col className="asset-col-style" /> : null}
             {hasColumn('rating') ? <col className="asset-col-rating" /> : null}
@@ -154,6 +211,7 @@ export function AssetTable({
               {hasColumn('bpm') ? <ResizableHeader column="bpm" label="BPM" onResizeStart={startColumnResize} /> : null}
               {hasColumn('key') ? <ResizableHeader column="key" label="调性" onResizeStart={startColumnResize} /> : null}
               {hasColumn('composer') ? <ResizableHeader column="composer" label="作曲家" onResizeStart={startColumnResize} /> : null}
+              {hasColumn('tags') ? <ResizableHeader column="tags" label="标签" onResizeStart={startColumnResize} /> : null}
               {hasColumn('scene') ? <ResizableHeader column="scene" label="功能" onResizeStart={startColumnResize} /> : null}
               {hasColumn('style') ? <ResizableHeader column="style" label="风格" onResizeStart={startColumnResize} /> : null}
               {hasColumn('rating') ? (
@@ -178,7 +236,12 @@ export function AssetTable({
             </tr>
           </thead>
           <tbody>
-            {assets.map((asset) => (
+            {topSpacerHeight > 0 ? (
+              <tr aria-hidden="true" className="virtual-spacer-row">
+                <td colSpan={visibleColumnCount} style={{ height: topSpacerHeight }} />
+              </tr>
+            ) : null}
+            {renderedAssets.map((asset) => (
               <tr
                 className={asset.id === selectedAssetId ? 'selected' : ''}
                 key={asset.id}
@@ -215,6 +278,11 @@ export function AssetTable({
                 {hasColumn('bpm') ? <td>{asset.bpm ?? '未测'}</td> : null}
                 {hasColumn('key') ? <td>{formatKeyLabel(asset.keyTonic, asset.keyMode)}</td> : null}
                 {hasColumn('composer') ? <td>{asset.composer || '未填写'}</td> : null}
+                {hasColumn('tags') ? (
+                  <td>
+                    <TagChips tags={getUserTags(asset.tags)} />
+                  </td>
+                ) : null}
                 {hasColumn('scene') ? (
                   <td>
                     <CategoryChips values={asset.sceneCategories} type="scene" />
@@ -249,6 +317,11 @@ export function AssetTable({
                 {hasColumn('duration') ? <td>{formatDuration(asset.durationSeconds)}</td> : null}
               </tr>
             ))}
+            {bottomSpacerHeight > 0 ? (
+              <tr aria-hidden="true" className="virtual-spacer-row">
+                <td colSpan={visibleColumnCount} style={{ height: bottomSpacerHeight }} />
+              </tr>
+            ) : null}
           </tbody>
         </table>
         {contextMenu ? (
@@ -309,6 +382,7 @@ function clampColumnWidth(width: number, column: ResizableColumnKey): number {
     rating: 6,
     scene: 7,
     style: 7,
+    tags: 7,
   }
   const maximumWidthByColumn: Record<ResizableColumnKey, number> = {
     bpm: 14,
@@ -320,10 +394,25 @@ function clampColumnWidth(width: number, column: ResizableColumnKey): number {
     rating: 16,
     scene: 24,
     style: 24,
+    tags: 24,
   }
   const minimumWidth = minimumWidthByColumn[column]
   const maximumWidth = maximumWidthByColumn[column]
   return Math.min(maximumWidth, Math.max(minimumWidth, Math.round(width * 10) / 10))
+}
+
+function TagChips({ tags }: { tags: string[] }) {
+  return (
+    <span className="table-chip-line">
+      {tags.length === 0
+        ? '未设'
+        : tags.slice(0, 3).map((tag) => (
+            <span className="table-chip" key={tag}>
+              {tag}
+            </span>
+          ))}
+    </span>
+  )
 }
 
 function CategoryChips({
@@ -347,5 +436,20 @@ function CategoryChips({
             )
           })}
     </span>
+  )
+}
+
+function getUserTags(tags: string[]): string[] {
+  return tags.filter((tag) => !isMetadataTag(tag))
+}
+
+function isMetadataTag(tag: string): boolean {
+  return (
+    /^bpm:/i.test(tag) ||
+    /^key:/i.test(tag) ||
+    /^composer:/i.test(tag) ||
+    /^scene:/i.test(tag) ||
+    /^style:/i.test(tag) ||
+    /^rating:/i.test(tag)
   )
 }

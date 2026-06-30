@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "desktop:dir": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-desktop.ps1 -Mode Dir",
+    "desktop:installer": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-desktop.ps1 -Mode Pack",
     "desktop:pack": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-desktop.ps1 -Mode Pack",
     "lint": "eslint .",
     "preview": "vite preview",
@@ -31,12 +32,23 @@
     "win": {
       "target": [
         {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
           "target": "portable",
           "arch": [
             "x64"
           ]
         }
       ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false
     }
   },
   "dependencies": {

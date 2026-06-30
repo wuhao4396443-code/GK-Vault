@@ -106,12 +106,17 @@ function readUint32le(bytes: Uint8Array, offset: number): number {
 function parseFlacPictureBlock(block: Uint8Array): string | undefined {
   if (block.length < 32) return undefined
   let offset = 4
+  if (offset + 4 > block.length) return undefined
   const mimeLength = readUint32(block, offset)
   offset += 4
+  if (mimeLength <= 0 || offset + mimeLength > block.length) return undefined
   const mimeType = text(block, offset, offset + mimeLength)
   offset += mimeLength
+  if (offset + 4 > block.length) return undefined
   const descriptionLength = readUint32(block, offset)
+  if (descriptionLength < 0 || offset + 4 + descriptionLength + 16 > block.length) return undefined
   offset += 4 + descriptionLength + 16
+  if (offset + 4 > block.length) return undefined
   const imageLength = readUint32(block, offset)
   offset += 4
   if (!mimeType || imageLength <= 0 || offset + imageLength > block.length) return undefined
@@ -167,7 +172,12 @@ function parseMp4CoverAtom(bytes: Uint8Array): string | undefined {
 }
 
 function readUint32(bytes: Uint8Array, offset: number): number {
-  return ((bytes[offset] ?? 0) << 24) | ((bytes[offset + 1] ?? 0) << 16) | ((bytes[offset + 2] ?? 0) << 8) | (bytes[offset + 3] ?? 0)
+  return (
+    ((bytes[offset] ?? 0) << 24) |
+    ((bytes[offset + 1] ?? 0) << 16) |
+    ((bytes[offset + 2] ?? 0) << 8) |
+    (bytes[offset + 3] ?? 0)
+  ) >>> 0
 }
 
 function readSyncSafe(bytes: Uint8Array, offset: number): number {
@@ -190,7 +200,14 @@ function indexAfterTerminator(bytes: Uint8Array, start: number, terminatorLength
 }
 
 function text(bytes: Uint8Array, start: number, end: number): string {
-  return String.fromCharCode(...bytes.subarray(start, end))
+  const safeStart = Math.max(0, Math.min(start, bytes.length))
+  const safeEnd = Math.max(safeStart, Math.min(end, bytes.length))
+  let value = ''
+  const chunkSize = 0x8000
+  for (let offset = safeStart; offset < safeEnd; offset += chunkSize) {
+    value += String.fromCharCode(...bytes.subarray(offset, Math.min(safeEnd, offset + chunkSize)))
+  }
+  return value
 }
 
 function toDataUrl(mimeType: string, bytes: Uint8Array): string {

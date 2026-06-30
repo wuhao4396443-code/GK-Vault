@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { FolderPlus, Search, Tags } from 'lucide-react'
-import { createAudioAssetsFromDroppedFiles, importAudioFiles, importAudioFolder } from './importFolder'
+import { analyzeAudioMetadataBytes } from '../audio/audioAnalysis'
+import { createAudioAssetsFromDroppedFiles, importAudioFiles, importAudioFolderWithRoots, scanImportedFolders } from './importFolder'
 import {
   filterAssets,
   getCustomTagOptions,
@@ -9,6 +10,7 @@ import {
   updateAssetMetadata,
 } from './libraryModel'
 import { buildFolderTree, ROOT_FOLDER } from './sampleLibrary'
+import { DEFAULT_ASSET_COLUMN_WIDTHS, type AssetColumnWidths } from './columnSettings'
 import { SCENE_CATEGORY_OPTIONS, STYLE_CATEGORY_OPTIONS } from './types'
 import type {
   AssetColumnKey,
@@ -28,17 +30,94 @@ import { WaveformPlayer, type LoopMode } from './components/WaveformPlayer'
 interface LibrarySnapshot {
   assets: AudioAsset[]
   customTags: string[]
+  folderRoots: string[]
   libraryView: LibraryView
   pendingMetadataPatches: Record<string, AssetMetadataPatch>
   selectedAssetId: string | null
   selectedFolder: string
 }
 
+interface AudioLibraryCollection {
+  id: string
+  name: string
+  assets: AudioAsset[]
+  customTags: string[]
+  folderRoots: string[]
+}
+
+interface MetadataScanState {
+  isActive: boolean
+  scanned: number
+  total: number
+}
+
+interface ScannedMetadataPatch {
+  assetId: string
+  libraryId: string
+  patch: AssetMetadataPatch
+}
+
+const DEFAULT_LIBRARY_ID = 'library-default'
+const APP_STATE_VERSION = 1
+const METADATA_SCAN_BYTES = 8 * 1024 * 1024
+const METADATA_SCAN_BATCH_SIZE = 12
+const METADATA_SCAN_PROGRESS_INTERVAL = 25
+const DEFAULT_VISIBLE_PANELS = {
+  fileTree: true,
+  metadata: true,
+  waveform: true,
+}
+const DEFAULT_VISIBLE_COLUMNS: AssetColumnKey[] = [
+  'cover',
+  'name',
+  'bpm',
+  'key',
+  'composer',
+  'tags',
+  'scene',
+  'style',
+  'rating',
+  'duration',
+]
+
+type VisiblePanelsState = typeof DEFAULT_VISIBLE_PANELS
+type InterfaceMode = 'default' | 'compact'
+type SortMode =
+  | 'name-asc'
+  | 'name-desc'
+  | 'bpm-asc'
+  | 'bpm-desc'
+  | 'key-asc'
+  | 'key-desc'
+  | 'duration-asc'
+  | 'duration-desc'
+
+interface PersistedAppState {
+  version: typeof APP_STATE_VERSION
+  activeLibraryId: string
+  autoPlayOnSelect: boolean
+  columnWidths: AssetColumnWidths
+  interfaceMode: InterfaceMode
+  isRatingSortActive: boolean
+  libraries: AudioLibraryCollection[]
+  loopMode: LoopMode
+  pendingMetadataPatches: Record<string, AssetMetadataPatch>
+  sortMode: SortMode
+  visibleColumns: AssetColumnKey[]
+  visiblePanels: VisiblePanelsState
+  volumeDb: number
+}
+
 export function AudioLibraryApp() {
+  const [libraries, setLibraries] = useState<AudioLibraryCollection[]>([
+    { id: DEFAULT_LIBRARY_ID, name: 'Library', assets: [], customTags: [], folderRoots: [] },
+  ])
+  const [activeLibraryId, setActiveLibraryId] = useState(DEFAULT_LIBRARY_ID)
   const [assets, setAssets] = useState<AudioAsset[]>([])
   const [selectedFolder, setSelectedFolder] = useState(ROOT_FOLDER)
   const [libraryView, setLibraryView] = useState<LibraryView>({ kind: 'library' })
   const [customTags, setCustomTags] = useState<string[]>([])
+  const [folderRoots, setFolderRoots] = useState<string[]>([])
   const [searchQuery, setSearchQuery] = useState('')
   const [sceneFilters, setSceneFilters] = useState<SceneCategory[]>([])
   const [styleFilters, setStyleFilters] = useState<StyleCategory[]>([])
@@ -51,74 +130,297 @@ export function AudioLibraryApp() {
   })
   const [isImporting, setIsImporting] = useState(false)
   const [importMessage, setImportMessage] = useState<string | null>(null)
+  const [metadataScan, setMetadataScan] = useState<MetadataScanState>({ isActive: false, scanned: 0, total: 0 })
   const [pendingMetadataPatches, setPendingMetadataPatches] = useState<Record<string, AssetMetadataPatch>>({})
-  const [visiblePanels, setVisiblePanels] = useState({
-    fileTree: true,
-    metadata: true,
-    waveform: true,
-  })
-  const [visibleColumns, setVisibleColumns] = useState<AssetColumnKey[]>([
-    'cover',
-    'name',
-    'bpm',
-    'key',
-    'composer',
-    'scene',
-    'style',
-    'rating',
-    'duration',
-  ])
-  const [sortMode, setSortMode] = useState<'name-asc' | 'name-desc' | 'bpm-asc' | 'bpm-desc' | 'key-asc' | 'key-desc' | 'duration-asc' | 'duration-desc'>('name-asc')
+  const [visiblePanels, setVisiblePanels] = useState<VisiblePanelsState>(DEFAULT_VISIBLE_PANELS)
+  const [visibleColumns, setVisibleColumns] = useState<AssetColumnKey[]>(DEFAULT_VISIBLE_COLUMNS)
+  const [columnWidths, setColumnWidths] = useState<AssetColumnWidths>(DEFAULT_ASSET_COLUMN_WIDTHS)
+  const [sortMode, setSortMode] = useState<SortMode>('name-asc')
   const [isRatingSortActive, setIsRatingSortActive] = useState(false)
-  const [interfaceMode, setInterfaceMode] = useState<'default' | 'compact'>('default')
+  const [interfaceMode, setInterfaceMode] = useState<InterfaceMode>('default')
   const [autoPlayOnSelect, setAutoPlayOnSelect] = useState(false)
   const [loopMode, setLoopMode] = useState<LoopMode>('none')
+  const [volumeDb, setVolumeDb] = useState(0)
   const [undoStack, setUndoStack] = useState<LibrarySnapshot[]>([])
   const [redoStack, setRedoStack] = useState<LibrarySnapshot[]>([])
+  const [libraryManagerOpen, setLibraryManagerOpen] = useState(false)
+  const [libraryDraftName, setLibraryDraftName] = useState('')
+  const metadataScanTokenRef = useRef(0)
+  const didRestoreAppStateRef = useRef(false)
+  const persistedAppStateRef = useRef<PersistedAppState | null>(null)
 
+  const activeLibrary = libraries.find((library) => library.id === activeLibraryId) ?? libraries[0]
+  const activeLibraryName = activeLibrary?.name ?? 'Library'
   const folderTree = useMemo(() => buildFolderTree(assets), [assets])
   const customTagOptions = useMemo(() => getCustomTagOptions(assets, customTags), [assets, customTags])
   const albumArtCount = useMemo(() => assets.filter((asset) => Boolean(asset.albumArtUrl)).length, [assets])
+  const deferredSearchQuery = useDeferredValue(searchQuery)
   const filteredAssets = useMemo(
     () =>
       filterAssets(assets, {
         selectedFolder,
         libraryView,
-        query: searchQuery,
+        query: deferredSearchQuery,
         sceneCategories: sceneFilters,
         styleCategories: styleFilters,
         minimumRating,
       }),
-    [assets, libraryView, minimumRating, sceneFilters, searchQuery, selectedFolder, styleFilters],
+    [assets, deferredSearchQuery, libraryView, minimumRating, sceneFilters, selectedFolder, styleFilters],
   )
   const visibleAssets = useMemo(
     () => (isRatingSortActive ? sortAssetsByRating(filteredAssets) : sortAssets(filteredAssets, sortMode)),
     [filteredAssets, isRatingSortActive, sortMode],
   )
-  const selectedAsset = getSelectedAsset(visibleAssets, selectedAssetId)
+  const selectedAsset = selectedAssetId
+    ? assets.find((asset) => asset.id === selectedAssetId) ?? getSelectedAsset(visibleAssets, selectedAssetId)
+    : getSelectedAsset(visibleAssets, selectedAssetId)
   const selectedDraftAsset = selectedAsset
     ? applyMetadataPatch(selectedAsset, pendingMetadataPatches[selectedAsset.id])
     : null
-  const libraryTitle = getActiveLibraryTitle(libraryView, sceneFilters, styleFilters)
+  const activeFilterLabels = useMemo(
+    () => getActiveFilterLabels(libraryView, sceneFilters, styleFilters),
+    [libraryView, sceneFilters, styleFilters],
+  )
   const pendingWriteCount = Object.keys(pendingMetadataPatches).length
+
+  useEffect(() => {
+    let cancelled = false
+
+    async function restoreAppState() {
+      const savedState = await window.appState?.load?.()
+      if (cancelled) return
+
+      const restoredState = normalizePersistedAppState(savedState)
+      if (restoredState) {
+        const activeLibrary =
+          restoredState.libraries.find((library) => library.id === restoredState.activeLibraryId) ??
+          restoredState.libraries[0]
+
+        setLibraries(restoredState.libraries)
+        setActiveLibraryId(activeLibrary.id)
+        setAssets(activeLibrary.assets)
+        setCustomTags(activeLibrary.customTags)
+        setFolderRoots(activeLibrary.folderRoots)
+        setSelectedFolder(ROOT_FOLDER)
+        setLibraryView({ kind: 'library' })
+        setSearchQuery('')
+        setSceneFilters([])
+        setStyleFilters([])
+        setSelectedAssetId(activeLibrary.assets[0]?.id ?? null)
+        setPendingMetadataPatches(restoredState.pendingMetadataPatches)
+        setVisiblePanels(restoredState.visiblePanels)
+        setVisibleColumns(restoredState.visibleColumns)
+        setColumnWidths(restoredState.columnWidths)
+        setSortMode(restoredState.sortMode)
+        setIsRatingSortActive(restoredState.isRatingSortActive)
+        setInterfaceMode(restoredState.interfaceMode)
+        setAutoPlayOnSelect(restoredState.autoPlayOnSelect)
+        setLoopMode(restoredState.loopMode)
+        setVolumeDb(restoredState.volumeDb)
+        setPlayback({ assetId: null, currentTime: 0, isPlaying: false })
+      }
+
+      didRestoreAppStateRef.current = true
+    }
+
+    if (!window.appState?.load) {
+      didRestoreAppStateRef.current = true
+      return () => {
+        cancelled = true
+      }
+    }
+
+    restoreAppState().catch(() => {
+      didRestoreAppStateRef.current = true
+    })
+
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!didRestoreAppStateRef.current || !window.appState?.save) return
+
+    const nextState = createPersistedAppState({
+      activeLibraryId,
+      assets,
+      autoPlayOnSelect,
+      columnWidths,
+      customTags,
+      folderRoots,
+      interfaceMode,
+      isRatingSortActive,
+      libraries,
+      loopMode,
+      pendingMetadataPatches,
+      sortMode,
+      visibleColumns,
+      visiblePanels,
+      volumeDb,
+    })
+    persistedAppStateRef.current = nextState
+    const saveTimer = window.setTimeout(() => {
+      void window.appState?.save(nextState).catch(() => undefined)
+    }, 700)
+
+    return () => window.clearTimeout(saveTimer)
+  }, [
+    activeLibraryId,
+    assets,
+    autoPlayOnSelect,
+    columnWidths,
+    customTags,
+    folderRoots,
+    interfaceMode,
+    isRatingSortActive,
+    libraries,
+    loopMode,
+    pendingMetadataPatches,
+    sortMode,
+    visibleColumns,
+    visiblePanels,
+    volumeDb,
+  ])
+
+  useEffect(() => {
+    const saveCurrentState = () => {
+      if (!didRestoreAppStateRef.current || !persistedAppStateRef.current) return
+      window.appState?.saveSync?.(persistedAppStateRef.current)
+    }
+
+    window.addEventListener('beforeunload', saveCurrentState)
+    window.addEventListener('pagehide', saveCurrentState)
+    return () => {
+      window.removeEventListener('beforeunload', saveCurrentState)
+      window.removeEventListener('pagehide', saveCurrentState)
+    }
+  }, [])
+
+  const updateActiveLibraryRecord = useCallback((patch: Partial<Pick<AudioLibraryCollection, 'assets' | 'customTags' | 'folderRoots'>>) => {
+    setLibraries((currentLibraries) =>
+      currentLibraries.map((library) =>
+        library.id === activeLibraryId ? { ...library, ...patch } : library,
+      ),
+    )
+  }, [activeLibraryId])
+
+  const mergeScannedMetadata = useCallback((patches: ScannedMetadataPatch[]) => {
+    if (patches.length === 0) return
+
+    setLibraries((currentLibraries) =>
+      currentLibraries.map((library) => {
+        const libraryPatches = patches.filter((patch) => patch.libraryId === library.id)
+        return libraryPatches.length > 0
+          ? { ...library, assets: applyScannedMetadataPatches(library.assets, libraryPatches) }
+          : library
+      }),
+    )
+
+    setAssets((currentAssets) => {
+      const activePatches = patches.filter((patch) => patch.libraryId === activeLibraryId)
+      return activePatches.length > 0 ? applyScannedMetadataPatches(currentAssets, activePatches) : currentAssets
+    })
+  }, [activeLibraryId])
+
+  const startMetadataScan = useCallback(async (scanLibraries: AudioLibraryCollection[]) => {
+    const api = window.audioLibrary
+    const targets = scanLibraries
+      .flatMap((library) => library.assets.map((asset) => ({ asset, libraryId: library.id })))
+      .filter(({ asset }) => !asset.albumArtUrl || !asset.composer)
+    const total = targets.length
+    const token = metadataScanTokenRef.current + 1
+    metadataScanTokenRef.current = token
+
+    if (total === 0) {
+      setMetadataScan({ isActive: false, scanned: 0, total: 0 })
+      setImportMessage('扫描库完成：没有需要更新的封面或作曲家信息')
+      return
+    }
+
+    const readAudioBytes = api?.readAudioFileSlice
+      ? (filePath: string) => api.readAudioFileSlice!(filePath, 0, METADATA_SCAN_BYTES)
+      : api?.readAudioFile
+
+    if (!readAudioBytes) {
+      setMetadataScan({ isActive: false, scanned: 0, total: 0 })
+      setImportMessage('扫描库完成：当前环境不支持后台读取音频')
+      return
+    }
+
+    setMetadataScan({ isActive: true, scanned: 0, total })
+    setImportMessage(`后台扫描库：0 / ${total}`)
+
+    let scanned = 0
+    let pendingPatches: ScannedMetadataPatch[] = []
+
+    for (const target of targets) {
+      if (metadataScanTokenRef.current !== token) return
+
+      try {
+        const audioBytes = await readAudioBytes(target.asset.path)
+        const metadata = analyzeAudioMetadataBytes(audioBytes)
+        const patch: AssetMetadataPatch = {}
+
+        if (metadata.albumArtUrl && metadata.albumArtUrl !== target.asset.albumArtUrl) {
+          patch.albumArtUrl = metadata.albumArtUrl
+        }
+
+        if (metadata.composer && metadata.composer !== target.asset.composer) {
+          patch.composer = metadata.composer
+        }
+
+        if (Object.keys(patch).length > 0) {
+          pendingPatches.push({ assetId: target.asset.id, libraryId: target.libraryId, patch })
+        }
+      } catch {
+        // Individual files can fail to read or parse; keep the rest of the scan moving.
+      }
+
+      scanned += 1
+
+      if (pendingPatches.length >= METADATA_SCAN_BATCH_SIZE) {
+        mergeScannedMetadata(pendingPatches)
+        pendingPatches = []
+      }
+
+      if (scanned % METADATA_SCAN_PROGRESS_INTERVAL === 0 || scanned === total) {
+        setMetadataScan({ isActive: true, scanned, total })
+        setImportMessage(`后台扫描库：${scanned} / ${total}`)
+        await waitForIdleFrame()
+      }
+    }
+
+    if (pendingPatches.length > 0) {
+      mergeScannedMetadata(pendingPatches)
+    }
+
+    if (metadataScanTokenRef.current === token) {
+      setMetadataScan({ isActive: false, scanned: total, total })
+      setImportMessage(`扫描库完成：${total} 个文件`)
+    }
+  }, [mergeScannedMetadata])
 
   const makeSnapshot = useCallback((): LibrarySnapshot => ({
     assets,
     customTags,
+    folderRoots,
     libraryView,
     pendingMetadataPatches,
     selectedAssetId,
     selectedFolder,
-  }), [assets, customTags, libraryView, pendingMetadataPatches, selectedAssetId, selectedFolder])
+  }), [assets, customTags, folderRoots, libraryView, pendingMetadataPatches, selectedAssetId, selectedFolder])
 
   const restoreSnapshot = useCallback((snapshot: LibrarySnapshot) => {
     setAssets(snapshot.assets)
     setCustomTags(snapshot.customTags)
+    setFolderRoots(snapshot.folderRoots)
     setLibraryView(snapshot.libraryView)
     setPendingMetadataPatches(snapshot.pendingMetadataPatches)
     setSelectedAssetId(snapshot.selectedAssetId)
     setSelectedFolder(snapshot.selectedFolder)
-  }, [])
+    updateActiveLibraryRecord({ assets: snapshot.assets, customTags: snapshot.customTags, folderRoots: snapshot.folderRoots })
+  }, [updateActiveLibraryRecord])
 
   const recordUndoPoint = useCallback(() => {
     const snapshot = makeSnapshot()
@@ -154,21 +456,35 @@ export function AudioLibraryApp() {
     setSelectedAssetId(nextAssets[0]?.id ?? null)
   }
 
-  const applyImportedAssets = (importedAssets: AudioAsset[], successMessage: string) => {
+  const applyImportedAssets = (importedAssets: AudioAsset[], successMessage: string, nextFolderRoots: string[] = []) => {
     if (importedAssets.length === 0) {
       setImportMessage('没有找到可导入的音频文件')
       return
     }
 
     recordUndoPoint()
+    const nextCustomTags = getCustomTagOptions(importedAssets, customTags)
     setAssets(importedAssets)
-    setCustomTags(getCustomTagOptions(importedAssets, customTags))
+    setCustomTags(nextCustomTags)
+    setFolderRoots(nextFolderRoots)
+    updateActiveLibraryRecord({ assets: importedAssets, customTags: nextCustomTags, folderRoots: nextFolderRoots })
     setSelectedFolder(ROOT_FOLDER)
     setLibraryView({ kind: 'library' })
     selectFirstVisibleAsset(importedAssets)
     setPlayback({ assetId: null, currentTime: 0, isPlaying: false })
     setPendingMetadataPatches({})
     setImportMessage(successMessage)
+    if (window.audioLibrary?.readAudioFileSlice || window.audioLibrary?.readAudioFile) {
+      void startMetadataScan([
+        {
+          id: activeLibraryId,
+        name: activeLibraryName,
+        assets: importedAssets,
+        customTags: nextCustomTags,
+        folderRoots: nextFolderRoots,
+      },
+      ])
+    }
   }
 
   const handleImportFolder = async () => {
@@ -176,8 +492,8 @@ export function AudioLibraryApp() {
     setImportMessage(null)
 
     try {
-      const importedAssets = await importAudioFolder()
-      applyImportedAssets(importedAssets, `已导入 ${importedAssets.length} 个音频文件`)
+      const importResult = await importAudioFolderWithRoots()
+      applyImportedAssets(importResult.assets, `已导入 ${importResult.assets.length} 个音频文件`, importResult.folderRoots)
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') {
         setImportMessage('已取消导入')
@@ -225,7 +541,9 @@ export function AudioLibraryApp() {
 
   const handleAssetPatch = (assetId: string, patch: AssetMetadataPatch, shouldRecordHistory = false) => {
     if (shouldRecordHistory) recordUndoPoint()
-    setAssets((currentAssets) => updateAssetMetadata(currentAssets, assetId, patch))
+    const nextAssets = updateAssetMetadata(assets, assetId, patch)
+    setAssets(nextAssets)
+    updateActiveLibraryRecord({ assets: nextAssets })
   }
 
   const handleDraftAssetPatch = (assetId: string, patch: AssetMetadataPatch) => {
@@ -249,13 +567,13 @@ export function AudioLibraryApp() {
     }
 
     recordUndoPoint()
-    setAssets((currentAssets) => {
-      const nextAssets = currentAssets.map((asset) =>
-        pendingMetadataPatches[asset.id] ? applyMetadataPatch(asset, pendingMetadataPatches[asset.id]) : asset,
-      )
-      setCustomTags(getCustomTagOptions(nextAssets, customTags))
-      return nextAssets
-    })
+    const nextAssets = assets.map((asset) =>
+      pendingMetadataPatches[asset.id] ? applyMetadataPatch(asset, pendingMetadataPatches[asset.id]) : asset,
+    )
+    const nextCustomTags = getCustomTagOptions(nextAssets, customTags)
+    setAssets(nextAssets)
+    setCustomTags(nextCustomTags)
+    updateActiveLibraryRecord({ assets: nextAssets, customTags: nextCustomTags })
     setPendingMetadataPatches({})
     setImportMessage(`已写入 ${pendingWriteCount} 个素材标签`)
   }
@@ -264,27 +582,27 @@ export function AudioLibraryApp() {
     if (selectedFolder === ROOT_FOLDER) return
 
     recordUndoPoint()
-    setAssets((currentAssets) => {
-      const nextAssets = currentAssets.filter(
-        (asset) => asset.folderPath !== selectedFolder && !asset.folderPath.startsWith(`${selectedFolder}/`),
-      )
-      setSelectedAssetId(nextAssets[0]?.id ?? null)
-      setPendingMetadataPatches((currentPatches) => removePatchesForMissingAssets(currentPatches, nextAssets))
-      return nextAssets
-    })
+    const nextAssets = assets.filter(
+      (asset) => asset.folderPath !== selectedFolder && !asset.folderPath.startsWith(`${selectedFolder}/`),
+    )
+    setAssets(nextAssets)
+    updateActiveLibraryRecord({ assets: nextAssets })
+    setSelectedAssetId(nextAssets[0]?.id ?? null)
+    setPendingMetadataPatches((currentPatches) => removePatchesForMissingAssets(currentPatches, nextAssets))
     setSelectedFolder(ROOT_FOLDER)
     setLibraryView({ kind: 'library' })
-  }, [recordUndoPoint, selectedFolder])
+  }, [assets, recordUndoPoint, selectedFolder, updateActiveLibraryRecord])
 
   const handleRemoveCustomTag = useCallback((tag: string) => {
     recordUndoPoint()
-    setCustomTags((currentTags) => currentTags.filter((currentTag) => currentTag !== tag))
-    setAssets((currentAssets) =>
-      currentAssets.map((asset) => ({
-        ...asset,
-        tags: asset.tags.filter((assetTag) => assetTag !== tag),
-      })),
-    )
+    const nextCustomTags = customTags.filter((currentTag) => currentTag !== tag)
+    const nextAssets = assets.map((asset) => ({
+      ...asset,
+      tags: asset.tags.filter((assetTag) => assetTag !== tag),
+    }))
+    setCustomTags(nextCustomTags)
+    setAssets(nextAssets)
+    updateActiveLibraryRecord({ assets: nextAssets, customTags: nextCustomTags })
     setPendingMetadataPatches((currentPatches) => {
       const nextPatches = { ...currentPatches }
       for (const assetId of Object.keys(nextPatches)) {
@@ -296,7 +614,7 @@ export function AudioLibraryApp() {
     if (libraryView.kind === 'custom-tag' && libraryView.tag === tag) {
       setLibraryView({ kind: 'library' })
     }
-  }, [libraryView, recordUndoPoint])
+  }, [assets, customTags, libraryView, recordUndoPoint, updateActiveLibraryRecord])
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -405,8 +723,70 @@ export function AudioLibraryApp() {
     const nextTag = tag.trim()
     if (!nextTag) return
     recordUndoPoint()
-    setCustomTags((currentTags) => getCustomTagOptions(assets, [...currentTags, nextTag]))
-    setLibraryView({ kind: 'custom-tag', tag: nextTag })
+    const nextCustomTags = getCustomTagOptions(assets, [...customTags, nextTag])
+    setCustomTags(nextCustomTags)
+    updateActiveLibraryRecord({ customTags: nextCustomTags })
+  }
+
+  const loadLibrary = (library: AudioLibraryCollection) => {
+    metadataScanTokenRef.current += 1
+    setMetadataScan({ isActive: false, scanned: 0, total: 0 })
+    setActiveLibraryId(library.id)
+    setAssets(library.assets)
+    setCustomTags(library.customTags)
+    setFolderRoots(library.folderRoots)
+    setSelectedFolder(ROOT_FOLDER)
+    setLibraryView({ kind: 'library' })
+    setSceneFilters([])
+    setStyleFilters([])
+    setSearchQuery('')
+    setSelectedAssetId(library.assets[0]?.id ?? null)
+    setPlayback({ assetId: null, currentTime: 0, isPlaying: false })
+    setPendingMetadataPatches({})
+  }
+
+  const createLibrary = () => {
+    const name = libraryDraftName.trim()
+    if (!name) return
+
+    const nextLibrary: AudioLibraryCollection = {
+      id: `library-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      name,
+      assets: [],
+      customTags: [],
+      folderRoots: [],
+    }
+    setLibraries((currentLibraries) => [...currentLibraries, nextLibrary])
+    setLibraryDraftName('')
+    loadLibrary(nextLibrary)
+    setImportMessage(`已创建库：${name}`)
+  }
+
+  const deleteLibrary = (libraryId: string) => {
+    if (libraries.length <= 1) {
+      setImportMessage('至少需要保留一个库')
+      return
+    }
+
+    const targetLibrary = libraries.find((library) => library.id === libraryId)
+    if (!targetLibrary) return
+
+    const confirmed = window.confirm(`删除库「${targetLibrary.name}」？该操作会从当前应用移除这个库的素材列表和标签。`)
+    if (!confirmed) return
+
+    const remainingLibraries = libraries.filter((library) => library.id !== libraryId)
+    setLibraries(remainingLibraries)
+    if (libraryId === activeLibraryId) {
+      loadLibrary(remainingLibraries[0])
+    }
+    setImportMessage(`已删除库：${targetLibrary.name}`)
+  }
+
+  const selectLibrary = (libraryId: string) => {
+    const library = libraries.find((currentLibrary) => currentLibrary.id === libraryId)
+    if (!library) return
+    loadLibrary(library)
+    setImportMessage(`已切换库：${library.name}`)
   }
 
   const togglePanel = (panel: keyof typeof visiblePanels) => {
@@ -502,6 +882,7 @@ export function AudioLibraryApp() {
           version: 1,
           exportedAt: new Date().toISOString(),
           customTags,
+          folderRoots,
           assets,
         },
         null,
@@ -509,6 +890,79 @@ export function AudioLibraryApp() {
       ),
       'application/json',
     )
+  }
+
+  const scanLibrariesForFiles = async (scanLibraries: AudioLibraryCollection[]) => {
+    const rescannableLibraries = scanLibraries.filter((library) => library.folderRoots.length > 0)
+
+    if (rescannableLibraries.length === 0) {
+      setImportMessage('当前库没有可扫描的文件夹路径')
+      void startMetadataScan(scanLibraries)
+      return
+    }
+
+    setImportMessage('扫描库中...')
+
+    let addedCount = 0
+    let removedCount = 0
+    const updatedLibraries: AudioLibraryCollection[] = []
+
+    for (const library of scanLibraries) {
+      if (library.folderRoots.length === 0) {
+        updatedLibraries.push(library)
+        continue
+      }
+
+      try {
+        const scannedAssets = await scanImportedFolders(library.folderRoots)
+        const mergeResult = mergeRescannedAssets(library.assets, scannedAssets)
+        addedCount += mergeResult.addedCount
+        removedCount += mergeResult.removedCount
+        updatedLibraries.push({ ...library, assets: mergeResult.assets })
+      } catch (error) {
+        updatedLibraries.push(library)
+        setImportMessage(error instanceof Error ? error.message : '扫描库失败')
+      }
+    }
+
+    setLibraries((currentLibraries) =>
+      currentLibraries.map((library) => updatedLibraries.find((updatedLibrary) => updatedLibrary.id === library.id) ?? library),
+    )
+
+    const updatedActiveLibrary = updatedLibraries.find((library) => library.id === activeLibraryId)
+    if (updatedActiveLibrary) {
+      setAssets(updatedActiveLibrary.assets)
+      setCustomTags(updatedActiveLibrary.customTags)
+      setFolderRoots(updatedActiveLibrary.folderRoots)
+      setSelectedAssetId((currentAssetId) =>
+        updatedActiveLibrary.assets.some((asset) => asset.id === currentAssetId)
+          ? currentAssetId
+          : updatedActiveLibrary.assets[0]?.id ?? null,
+      )
+      setPendingMetadataPatches((currentPatches) => removePatchesForMissingAssets(currentPatches, updatedActiveLibrary.assets))
+    }
+
+    setImportMessage(`扫描库完成：新增 ${addedCount} 个，移除 ${removedCount} 个`)
+    void startMetadataScan(updatedLibraries)
+  }
+
+  const scanCurrentLibrary = () => {
+    void scanLibrariesForFiles([
+      {
+        id: activeLibraryId,
+        name: activeLibraryName,
+        assets,
+        customTags,
+        folderRoots,
+      },
+    ])
+  }
+
+  const scanAllLibraries = () => {
+    const currentLibraries = libraries.map((library) =>
+      library.id === activeLibraryId ? { ...library, assets, customTags, folderRoots } : library,
+    )
+    void scanLibrariesForFiles(currentLibraries)
   }
 
   const menuDefinitions: AppMenuDefinition[] = [
@@ -519,24 +973,23 @@ export function AudioLibraryApp() {
         {
           id: 'import',
           items: [
+            { id: 'manage-libraries', label: '库', onSelect: () => setLibraryManagerOpen(true) },
             { id: 'import-folder', label: '导入文件夹', onSelect: handleImportFolder },
             { id: 'import-files', label: '导入文件', onSelect: handleImportFiles },
           ],
         },
         {
-          id: 'scan',
-          label: '扫描资料库',
+          id: 'scan-library',
           items: [
             {
-              id: 'quick-scan',
-              label: '快速扫描',
-              onSelect: () => setImportMessage(`快速扫描完成：当前资料库 ${assets.length} 个文件`),
+              id: 'scan-current-library',
+              label: '扫描当前库',
+              onSelect: scanCurrentLibrary,
             },
             {
-              id: 'full-scan',
-              label: '完整扫描',
-              status: '规划中',
-              onSelect: () => setImportMessage('完整扫描将在资料库数据库落地后启用'),
+              id: 'scan-all-libraries',
+              label: '扫描所有库',
+              onSelect: scanAllLibraries,
             },
           ],
         },
@@ -596,6 +1049,7 @@ export function AudioLibraryApp() {
             { id: 'column-key', label: 'Key', checked: visibleColumns.includes('key'), onSelect: () => toggleColumn('key') },
             { id: 'column-duration', label: '时长', checked: visibleColumns.includes('duration'), onSelect: () => toggleColumn('duration') },
             { id: 'column-composer', label: '作者', checked: visibleColumns.includes('composer'), onSelect: () => toggleColumn('composer') },
+            { id: 'column-tags', label: '标签', checked: visibleColumns.includes('tags'), onSelect: () => toggleColumn('tags') },
             { id: 'column-style', label: '风格', checked: visibleColumns.includes('style'), onSelect: () => toggleColumn('style') },
             { id: 'column-rating', label: '推荐', checked: visibleColumns.includes('rating'), onSelect: () => toggleColumn('rating') },
             { id: 'column-reorder', label: '拖拽排序列', disabled: true, status: '规划中' },
@@ -699,7 +1153,7 @@ export function AudioLibraryApp() {
           id: 'support',
           items: [
             { id: 'shortcuts', label: '快捷键', onSelect: () => setImportMessage('快捷键：Space 播放/暂停，↑ 上一首，↓ 下一首，Backspace 删除所选文件夹或标签') },
-            { id: 'about', label: '关于', onSelect: () => setImportMessage('GK Vault 1.0 · 数据库版本：本地内存 · 许可证：ISC') },
+            { id: 'about', label: '关于', onSelect: () => setImportMessage('GK Vault v1.0 · 作者：Gokou · 数据库版本：本地状态 1 · 许可证：ISC') },
           ],
         },
       ],
@@ -737,7 +1191,7 @@ export function AudioLibraryApp() {
       <section className="top-bar" aria-label="库集工具栏">
         <div className="brand-block">
           <Tags aria-hidden="true" size={18} />
-          <h1>{libraryTitle}</h1>
+          <h1>{activeLibraryName}</h1>
         </div>
 
         <div className="toolbar">
@@ -756,8 +1210,8 @@ export function AudioLibraryApp() {
             <FolderPlus aria-hidden="true" size={17} />
             {isImporting ? '导入中' : '导入文件夹'}
           </button>
-          <button className="toolbar-button" type="button">
-            扫描封面
+          <button className="toolbar-button" type="button" onClick={scanCurrentLibrary}>
+            扫描库
           </button>
           <button
             className="toolbar-button primary"
@@ -770,18 +1224,41 @@ export function AudioLibraryApp() {
         </div>
       </section>
 
-      <section className="view-tab-bar" aria-label="视图切换">
-        {['素材', '封面', '波形', '批量'].map((tab, index) => (
-          <button className={`view-tab${index === 0 ? ' selected' : ''}`} key={tab} type="button">
-            {tab}
-          </button>
-        ))}
+      <section className="view-tab-bar filter-status-bar" aria-label="已选筛选标签">
+        <span className="filter-status-title">筛选标签</span>
+        {activeFilterLabels.length > 0 ? (
+          activeFilterLabels.map((label) => (
+            <span className="active-filter-chip" key={label}>
+              {label}
+            </span>
+          ))
+        ) : (
+          <span className="active-filter-empty">未选择筛选标签</span>
+        )}
         <div className="scan-progress" aria-label="专辑图识别进度">
-          <span>已识别专辑图 {albumArtCount} / {assets.length}</span>
+          <span>
+            {metadataScan.isActive
+              ? `扫描库 ${metadataScan.scanned} / ${metadataScan.total}`
+              : `已识别专辑图 ${albumArtCount} / ${assets.length}`}
+          </span>
           <div className="progress-track">
-            <span style={{ width: assets.length > 0 ? `${(albumArtCount / assets.length) * 100}%` : '0%' }} />
+            <span
+              style={{
+                width: metadataScan.isActive && metadataScan.total > 0
+                  ? `${(metadataScan.scanned / metadataScan.total) * 100}%`
+                  : assets.length > 0
+                    ? `${(albumArtCount / assets.length) * 100}%`
+                    : '0%',
+              }}
+            />
           </div>
-          <strong>{assets.length > 0 ? `${Math.round((albumArtCount / assets.length) * 100)}%` : '0%'}</strong>
+          <strong>
+            {metadataScan.isActive && metadataScan.total > 0
+              ? `${Math.round((metadataScan.scanned / metadataScan.total) * 100)}%`
+              : assets.length > 0
+                ? `${Math.round((albumArtCount / assets.length) * 100)}%`
+                : '0%'}
+          </strong>
         </div>
       </section>
 
@@ -800,15 +1277,6 @@ export function AudioLibraryApp() {
               onSelectFolder={(folder) => {
                 setSelectedFolder(folder)
                 setLibraryView({ kind: 'library' })
-                const nextAssets = filterAssets(assets, {
-                  selectedFolder: folder,
-                  libraryView: { kind: 'library' },
-                  query: searchQuery,
-                  sceneCategories: sceneFilters,
-                  styleCategories: styleFilters,
-                  minimumRating,
-                })
-                selectFirstVisibleAsset(nextAssets)
               }}
               onSelectLibraryView={setLibraryView}
               onToggleSceneCategory={(category) => setSceneFilters((filters) => toggleArrayValue(filters, category))}
@@ -823,6 +1291,8 @@ export function AudioLibraryApp() {
         <div className="main-column">
           <AssetTable
             assets={visibleAssets}
+            columnWidths={columnWidths}
+            onColumnWidthsChange={setColumnWidths}
             onDropFiles={handleDroppedFiles}
             onLocateAsset={locateAssetInExplorer}
             onRateAsset={(assetId, rating) => handleAssetPatch(assetId, { rating }, true)}
@@ -839,30 +1309,274 @@ export function AudioLibraryApp() {
               onAssetAnalysis={(assetId, patch) => handleAssetPatch(assetId, patch)}
               onPlaybackEnd={handlePlaybackEnd}
               onPlaybackChange={setPlayback}
+              onVolumeDbChange={setVolumeDb}
               playback={playback}
+              volumeDb={volumeDb}
             />
           ) : null}
         </div>
 
         {visiblePanels.metadata ? (
           <div className="right-column">
-            <InspectorPanel asset={selectedDraftAsset} hasPendingChanges={Boolean(selectedAsset && pendingMetadataPatches[selectedAsset.id])} onChange={handleDraftAssetPatch} />
+            <InspectorPanel
+              asset={selectedDraftAsset}
+              customTags={customTagOptions}
+              hasPendingChanges={Boolean(selectedAsset && pendingMetadataPatches[selectedAsset.id])}
+              onChange={handleDraftAssetPatch}
+            />
           </div>
         ) : null}
       </div>
+
+      {libraryManagerOpen ? (
+        <LibraryManagerWindow
+          activeLibraryId={activeLibraryId}
+          draftName={libraryDraftName}
+          libraries={libraries}
+          onChangeDraftName={setLibraryDraftName}
+          onClose={() => setLibraryManagerOpen(false)}
+          onCreateLibrary={createLibrary}
+          onDeleteLibrary={deleteLibrary}
+          onSelectLibrary={selectLibrary}
+        />
+      ) : null}
     </main>
   )
 }
 
-type SortMode =
-  | 'name-asc'
-  | 'name-desc'
-  | 'bpm-asc'
-  | 'bpm-desc'
-  | 'key-asc'
-  | 'key-desc'
-  | 'duration-asc'
-  | 'duration-desc'
+function createPersistedAppState({
+  activeLibraryId,
+  assets,
+  autoPlayOnSelect,
+  columnWidths,
+  customTags,
+  folderRoots,
+  interfaceMode,
+  isRatingSortActive,
+  libraries,
+  loopMode,
+  pendingMetadataPatches,
+  sortMode,
+  visibleColumns,
+  visiblePanels,
+  volumeDb,
+}: Omit<PersistedAppState, 'version' | 'libraries'> & {
+  assets: AudioAsset[]
+  customTags: string[]
+  folderRoots: string[]
+  libraries: AudioLibraryCollection[]
+}): PersistedAppState {
+  const persistedLibraries = libraries.map((library) =>
+    library.id === activeLibraryId ? { ...library, assets, customTags, folderRoots } : library,
+  )
+
+  return {
+    version: APP_STATE_VERSION,
+    activeLibraryId,
+    autoPlayOnSelect,
+    columnWidths,
+    interfaceMode,
+    isRatingSortActive,
+    libraries: persistedLibraries.length > 0 ? persistedLibraries : [{ id: DEFAULT_LIBRARY_ID, name: 'Library', assets, customTags, folderRoots }],
+    loopMode,
+    pendingMetadataPatches,
+    sortMode,
+    visibleColumns,
+    visiblePanels,
+    volumeDb,
+  }
+}
+
+function normalizePersistedAppState(value: unknown): PersistedAppState | null {
+  if (!isRecord(value) || value.version !== APP_STATE_VERSION) return null
+
+  const libraries = normalizeLibraries(value.libraries)
+  if (libraries.length === 0) return null
+
+  const activeLibraryId =
+    typeof value.activeLibraryId === 'string' && libraries.some((library) => library.id === value.activeLibraryId)
+      ? value.activeLibraryId
+      : libraries[0].id
+  const activeLibrary = libraries.find((library) => library.id === activeLibraryId) ?? libraries[0]
+
+  return {
+    version: APP_STATE_VERSION,
+    activeLibraryId,
+    autoPlayOnSelect: value.autoPlayOnSelect === true,
+    columnWidths: normalizeColumnWidths(value.columnWidths),
+    interfaceMode: normalizeInterfaceMode(value.interfaceMode),
+    isRatingSortActive: value.isRatingSortActive === true,
+    libraries,
+    loopMode: normalizeLoopMode(value.loopMode),
+    pendingMetadataPatches: normalizePendingMetadataPatches(value.pendingMetadataPatches, activeLibrary.assets),
+    sortMode: normalizeSortMode(value.sortMode),
+    visibleColumns: normalizeVisibleColumns(value.visibleColumns),
+    visiblePanels: normalizeVisiblePanels(value.visiblePanels),
+    volumeDb: clampNumber(value.volumeDb, -20, 6, 0),
+  }
+}
+
+function normalizeLibraries(value: unknown): AudioLibraryCollection[] {
+  if (!Array.isArray(value)) return []
+
+  return value
+    .map((library) => {
+      if (!isRecord(library) || typeof library.id !== 'string' || typeof library.name !== 'string') return null
+
+      return {
+        id: library.id,
+        name: library.name.trim() || 'Library',
+        assets: normalizeAudioAssets(library.assets),
+        customTags: normalizeStringArray(library.customTags),
+        folderRoots: normalizeStringArray(library.folderRoots),
+      }
+    })
+    .filter((library): library is AudioLibraryCollection => Boolean(library))
+}
+
+function normalizeAudioAssets(value: unknown): AudioAsset[] {
+  if (!Array.isArray(value)) return []
+
+  return value
+    .map((asset): AudioAsset | null => {
+      if (
+        !isRecord(asset) ||
+        typeof asset.id !== 'string' ||
+        typeof asset.name !== 'string' ||
+        typeof asset.path !== 'string' ||
+        typeof asset.folderPath !== 'string'
+      ) {
+        return null
+      }
+
+      const normalizedAsset: AudioAsset = {
+        id: asset.id,
+        name: asset.name,
+        path: asset.path,
+        folderPath: asset.folderPath,
+        durationSeconds: typeof asset.durationSeconds === 'number' && Number.isFinite(asset.durationSeconds) ? asset.durationSeconds : 0,
+        bpm: typeof asset.bpm === 'number' && Number.isFinite(asset.bpm) ? Math.round(asset.bpm) : null,
+        keyTonic: isKeyTonic(asset.keyTonic) ? asset.keyTonic : null,
+        keyMode: isKeyMode(asset.keyMode) ? asset.keyMode : null,
+        composer: typeof asset.composer === 'string' ? asset.composer : '',
+        tags: normalizeStringArray(asset.tags),
+        sceneCategories: normalizeSceneFilters(asset.sceneCategories),
+        styleCategories: normalizeStyleFilters(asset.styleCategories),
+        rating: clampNumber(asset.rating, 0, 5, 0),
+        sampleRate: typeof asset.sampleRate === 'number' && Number.isFinite(asset.sampleRate) ? asset.sampleRate : 0,
+        channels: typeof asset.channels === 'number' && Number.isFinite(asset.channels) ? asset.channels : 0,
+        waveformPeaks: Array.isArray(asset.waveformPeaks) ? asset.waveformPeaks as AudioAsset['waveformPeaks'] : [],
+      }
+
+      if (typeof asset.fileUrl === 'string') normalizedAsset.fileUrl = asset.fileUrl
+      if (typeof asset.albumArtUrl === 'string') normalizedAsset.albumArtUrl = asset.albumArtUrl
+      return normalizedAsset
+    })
+    .filter((asset): asset is AudioAsset => Boolean(asset))
+}
+
+function normalizePendingMetadataPatches(
+  value: unknown,
+  assets: AudioAsset[],
+): Record<string, AssetMetadataPatch> {
+  if (!isRecord(value)) return {}
+
+  const assetIds = new Set(assets.map((asset) => asset.id))
+  return Object.fromEntries(
+    Object.entries(value).filter(([assetId, patch]) => assetIds.has(assetId) && isRecord(patch)),
+  ) as Record<string, AssetMetadataPatch>
+}
+
+function normalizeVisiblePanels(value: unknown): VisiblePanelsState {
+  if (!isRecord(value)) return DEFAULT_VISIBLE_PANELS
+
+  return {
+    fileTree: value.fileTree !== false,
+    metadata: value.metadata !== false,
+    waveform: value.waveform !== false,
+  }
+}
+
+function normalizeVisibleColumns(value: unknown): AssetColumnKey[] {
+  if (!Array.isArray(value)) return DEFAULT_VISIBLE_COLUMNS
+  const columns = value.filter((column): column is AssetColumnKey => isAssetColumnKey(column))
+  return columns.length > 0 ? columns : DEFAULT_VISIBLE_COLUMNS
+}
+
+function normalizeColumnWidths(value: unknown): AssetColumnWidths {
+  const widths = { ...DEFAULT_ASSET_COLUMN_WIDTHS }
+  if (!isRecord(value)) return widths
+
+  for (const column of Object.keys(widths) as AssetColumnKey[]) {
+    widths[column] = clampNumber(value[column], 3, 45, widths[column])
+  }
+  return widths
+}
+
+function normalizeSceneFilters(value: unknown): SceneCategory[] {
+  if (!Array.isArray(value)) return []
+  return value.filter((category): category is SceneCategory => isSceneCategory(category))
+}
+
+function normalizeStyleFilters(value: unknown): StyleCategory[] {
+  if (!Array.isArray(value)) return []
+  return value.filter((category): category is StyleCategory => isStyleCategory(category))
+}
+
+function normalizeSortMode(value: unknown): SortMode {
+  return SORT_MODES.includes(value as SortMode) ? (value as SortMode) : 'name-asc'
+}
+
+function normalizeLoopMode(value: unknown): LoopMode {
+  return LOOP_MODES.includes(value as LoopMode) ? (value as LoopMode) : 'none'
+}
+
+function normalizeInterfaceMode(value: unknown): InterfaceMode {
+  return value === 'compact' ? 'compact' : 'default'
+}
+
+function normalizeStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return Array.from(new Set(value.filter((item): item is string => typeof item === 'string').map((item) => item.trim()).filter(Boolean)))
+}
+
+function isKeyTonic(value: unknown): value is AudioAsset['keyTonic'] {
+  return KEY_TONICS.includes(value as NonNullable<AudioAsset['keyTonic']>)
+}
+
+function isKeyMode(value: unknown): value is AudioAsset['keyMode'] {
+  return KEY_MODES.includes(value as NonNullable<AudioAsset['keyMode']>)
+}
+
+function isSceneCategory(value: unknown): value is SceneCategory {
+  return SCENE_CATEGORY_VALUES.includes(value as SceneCategory)
+}
+
+function isStyleCategory(value: unknown): value is StyleCategory {
+  return STYLE_CATEGORY_VALUES.includes(value as StyleCategory)
+}
+
+function isAssetColumnKey(value: unknown): value is AssetColumnKey {
+  return ASSET_COLUMN_KEYS.includes(value as AssetColumnKey)
+}
+
+function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.min(max, Math.max(min, Math.round(value * 10) / 10))
+    : fallback
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+const KEY_TONICS: NonNullable<AudioAsset['keyTonic']>[] = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B']
+const KEY_MODES: NonNullable<AudioAsset['keyMode']>[] = ['major', 'minor']
+const SCENE_CATEGORY_VALUES = SCENE_CATEGORY_OPTIONS.map((option) => option.value)
+const STYLE_CATEGORY_VALUES = STYLE_CATEGORY_OPTIONS.map((option) => option.value)
+const ASSET_COLUMN_KEYS: AssetColumnKey[] = ['cover', 'name', 'bpm', 'key', 'duration', 'composer', 'tags', 'scene', 'style', 'rating']
+const SORT_MODES: SortMode[] = ['name-asc', 'name-desc', 'bpm-asc', 'bpm-desc', 'key-asc', 'key-desc', 'duration-asc', 'duration-desc']
+const LOOP_MODES: LoopMode[] = ['none', 'track', 'region', 'list']
 
 function sortAssets(assets: AudioAsset[], sortMode: SortMode): AudioAsset[] {
   const sortedAssets = [...assets]
@@ -931,12 +1645,137 @@ function removePatchesForMissingAssets(
   return Object.fromEntries(Object.entries(patches).filter(([assetId]) => assetIds.has(assetId)))
 }
 
-function getActiveLibraryTitle(
+function mergeRescannedAssets(currentAssets: AudioAsset[], scannedAssets: AudioAsset[]) {
+  const currentAssetByPath = new Map(currentAssets.map((asset) => [asset.path, asset]))
+  const scannedPathSet = new Set(scannedAssets.map((asset) => asset.path))
+  let addedCount = 0
+
+  const assets = scannedAssets.map((scannedAsset) => {
+    const existingAsset = currentAssetByPath.get(scannedAsset.path)
+    if (!existingAsset) {
+      addedCount += 1
+      return scannedAsset
+    }
+
+    return {
+      ...existingAsset,
+      fileUrl: scannedAsset.fileUrl,
+      folderPath: scannedAsset.folderPath,
+      name: scannedAsset.name,
+      path: scannedAsset.path,
+    }
+  })
+
+  return {
+    addedCount,
+    assets,
+    removedCount: currentAssets.filter((asset) => !scannedPathSet.has(asset.path)).length,
+  }
+}
+
+function applyScannedMetadataPatches(assets: AudioAsset[], patches: ScannedMetadataPatch[]): AudioAsset[] {
+  const patchByAssetId = new Map(patches.map((patch) => [patch.assetId, patch.patch]))
+  return assets.map((asset) => {
+    const patch = patchByAssetId.get(asset.id)
+    if (!patch) return asset
+    return updateAssetMetadata([asset], asset.id, patch)[0] ?? asset
+  })
+}
+
+function waitForIdleFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    const idleCallback = window.requestIdleCallback
+    if (idleCallback) {
+      idleCallback(() => resolve(), { timeout: 120 })
+      return
+    }
+
+    window.setTimeout(resolve, 0)
+  })
+}
+
+function LibraryManagerWindow({
+  activeLibraryId,
+  draftName,
+  libraries,
+  onChangeDraftName,
+  onClose,
+  onCreateLibrary,
+  onDeleteLibrary,
+  onSelectLibrary,
+}: {
+  activeLibraryId: string
+  draftName: string
+  libraries: AudioLibraryCollection[]
+  onChangeDraftName: (name: string) => void
+  onClose: () => void
+  onCreateLibrary: () => void
+  onDeleteLibrary: (libraryId: string) => void
+  onSelectLibrary: (libraryId: string) => void
+}) {
+  return (
+    <div className="library-manager-backdrop" role="presentation">
+      <section aria-label="库管理" aria-modal="true" className="library-manager-window" role="dialog">
+        <div className="library-manager-header">
+          <h2>库管理</h2>
+          <button aria-label="关闭库管理" className="icon-button" onClick={onClose} type="button">
+            ×
+          </button>
+        </div>
+
+        <div className="library-create-row">
+          <input
+            aria-label="新建库名称"
+            onChange={(event) => onChangeDraftName(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') onCreateLibrary()
+            }}
+            placeholder="新建库名称"
+            type="text"
+            value={draftName}
+          />
+          <button className="toolbar-button primary" disabled={!draftName.trim()} onClick={onCreateLibrary} type="button">
+            新建库
+          </button>
+        </div>
+
+        <div className="library-manager-list" role="list">
+          {libraries.map((library) => (
+            <div className={`library-manager-item${library.id === activeLibraryId ? ' active' : ''}`} key={library.id} role="listitem">
+              <div>
+                <strong>{library.name}</strong>
+                <span>{library.assets.length} 个文件 / {library.customTags.length} 个标签</span>
+              </div>
+              <button
+                className="toolbar-button"
+                disabled={library.id === activeLibraryId}
+                onClick={() => onSelectLibrary(library.id)}
+                type="button"
+              >
+                {library.id === activeLibraryId ? '当前库' : '选择'}
+              </button>
+              <button
+                className="toolbar-button danger"
+                disabled={libraries.length <= 1}
+                onClick={() => onDeleteLibrary(library.id)}
+                type="button"
+              >
+                删除
+              </button>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  )
+}
+
+function getActiveFilterLabels(
   libraryView: LibraryView,
   sceneFilters: SceneCategory[],
   styleFilters: StyleCategory[],
-): string {
-  if (libraryView.kind === 'custom-tag') return libraryView.tag
+): string[] {
+  const customTagLabels = libraryView.kind === 'custom-tag' ? [libraryView.tag] : []
 
   const sceneLabels = sceneFilters.map(
     (category) => SCENE_CATEGORY_OPTIONS.find((option) => option.value === category)?.label ?? category,
@@ -944,8 +1783,7 @@ function getActiveLibraryTitle(
   const styleLabels = styleFilters.map(
     (category) => STYLE_CATEGORY_OPTIONS.find((option) => option.value === category)?.label ?? category,
   )
-  const activeLabels = [...sceneLabels, ...styleLabels]
-  return activeLabels.length > 0 ? activeLabels.join(' / ') : 'Library'
+  return [...customTagLabels, ...sceneLabels, ...styleLabels]
 }
 
 function toMetadataRows(assets: AudioAsset[]) {

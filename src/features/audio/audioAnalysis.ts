@@ -9,10 +9,7 @@ export async function analyzeAudioBytes(audioBytes: ArrayBuffer): Promise<AssetM
     webkitAudioContext?: AudioContextConstructor
   }
   const audioContextConstructor = audioWindow.AudioContext ?? audioWindow.webkitAudioContext
-  const embeddedMetadata = {
-    ...extractEmbeddedMetadata(audioBytes),
-    albumArtUrl: extractAlbumArtDataUrl(audioBytes),
-  }
+  const embeddedMetadata = analyzeAudioMetadataBytes(audioBytes)
   if (!audioContextConstructor) return embeddedMetadata
 
   const audioContext = new audioContextConstructor()
@@ -29,6 +26,17 @@ export async function analyzeAudioBytes(audioBytes: ArrayBuffer): Promise<AssetM
     return embeddedMetadata
   } finally {
     await audioContext.close()
+  }
+}
+
+export function analyzeAudioMetadataBytes(audioBytes: ArrayBuffer): AssetMetadataPatch {
+  try {
+    return {
+      ...extractEmbeddedMetadata(audioBytes),
+      albumArtUrl: extractAlbumArtDataUrl(audioBytes),
+    }
+  } catch {
+    return {}
   }
 }
 

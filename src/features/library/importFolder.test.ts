@@ -19,9 +19,14 @@ describe('folder import helpers', () => {
         path: 'D:/Samples/Synth/Pad Loop.mp3',
         folderPath: 'Samples/Synth',
       },
+      {
+        name: 'Long Stem.flac',
+        path: 'D:/Samples/Stems/Long Stem.flac',
+        folderPath: 'Samples/Stems',
+      },
     ])
 
-    expect(assets).toHaveLength(2)
+    expect(assets).toHaveLength(3)
     expect(assets[0]).toMatchObject({
       name: 'Kick 128.wav',
       folderPath: 'Samples/Drums',
@@ -35,7 +40,12 @@ describe('folder import helpers', () => {
       name: 'Pad Loop.mp3',
       folderPath: 'Samples/Synth',
       bpm: null,
-      tags: [],
+      tags: ['composer:Pad Loop'],
+    })
+    expect(assets[2]).toMatchObject({
+      name: 'Long Stem.flac',
+      folderPath: 'Samples/Stems',
+      bpm: null,
     })
     expect(assets[0].waveformPeaks).toEqual([])
     expect(assets[0].durationSeconds).toBe(0)

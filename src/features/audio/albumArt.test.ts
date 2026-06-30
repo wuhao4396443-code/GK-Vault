@@ -41,6 +41,47 @@ describe('extractAlbumArtDataUrl', () => {
 
     expect(extractAlbumArtDataUrl(toArrayBuffer(riff))).toBe('data:image/png;base64,iVBORw==')
   })
+
+  it('extracts a FLAC picture block as a data URL', () => {
+    const imageBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xd9])
+    const pictureBlock = bytes([
+      ...uint32(3),
+      ...uint32(ascii('image/jpeg').length),
+      ...ascii('image/jpeg'),
+      ...uint32(0),
+      ...uint32(100),
+      ...uint32(100),
+      ...uint32(24),
+      ...uint32(0),
+      ...uint32(imageBytes.length),
+      ...imageBytes,
+    ])
+    const flac = bytes([
+      ...ascii('fLaC'),
+      0x80 | 6,
+      ...uint24(pictureBlock.length),
+      ...pictureBlock,
+    ])
+
+    expect(extractAlbumArtDataUrl(toArrayBuffer(flac))).toBe('data:image/jpeg;base64,/9j/2Q==')
+  })
+
+  it('does not throw on malformed FLAC picture metadata', () => {
+    const malformedPictureBlock = bytes([
+      ...uint32(3),
+      ...uint32(0xff_ff_ff_ff),
+      ...ascii('image/jpeg'),
+    ])
+    const flac = bytes([
+      ...ascii('fLaC'),
+      0x80 | 6,
+      ...uint24(malformedPictureBlock.length),
+      ...malformedPictureBlock,
+    ])
+
+    expect(() => extractAlbumArtDataUrl(toArrayBuffer(flac))).not.toThrow()
+    expect(extractAlbumArtDataUrl(toArrayBuffer(flac))).toBeUndefined()
+  })
 })
 
 function ascii(value: string): number[] {
@@ -57,6 +98,10 @@ function uint32(value: number): number[] {
 
 function uint32le(value: number): number[] {
   return [value & 0xff, (value >>> 8) & 0xff, (value >>> 16) & 0xff, (value >>> 24) & 0xff]
+}
+
+function uint24(value: number): number[] {
+  return [(value >>> 16) & 0xff, (value >>> 8) & 0xff, value & 0xff]
 }
 
 function syncSafe(value: number): number[] {
