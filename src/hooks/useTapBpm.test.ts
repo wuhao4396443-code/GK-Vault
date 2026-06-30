@@ -30,6 +30,20 @@ describe('useTapBpm', () => {
     expect(result.current.bpm.bpm).toBeNull()
   })
 
+  it('ignores accidental rapid taps that would create impossible BPM values', () => {
+    const { result } = renderHook(() => useTapBpm())
+
+    act(() => {
+      result.current.tap(0)
+      result.current.tap(2)
+      result.current.tap(500)
+      result.current.tap(1000)
+    })
+
+    expect(result.current.taps).toEqual([0, 500, 1000])
+    expect(result.current.bpm.bpm).toBe(120)
+  })
+
   it('can undo and reset taps', () => {
     const { result } = renderHook(() => useTapBpm())
 

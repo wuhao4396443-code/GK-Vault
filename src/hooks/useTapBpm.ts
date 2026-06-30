@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from 'react'
 import {
   type DisplayMode,
   calculateBpm,
+  isUsableTapInterval,
   shouldStartNewSession,
 } from '../lib/bpm'
 
@@ -17,6 +18,10 @@ export function useTapBpm() {
       if (shouldStartNewSession(previousTap, timestamp)) {
         setDisplayMode('normal')
         return [timestamp]
+      }
+
+      if (previousTap !== null && !isUsableTapInterval(timestamp - previousTap)) {
+        return currentTaps
       }
 
       return [...currentTaps, timestamp]
