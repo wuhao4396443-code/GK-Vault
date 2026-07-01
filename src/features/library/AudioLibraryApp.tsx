@@ -82,6 +82,7 @@ const DEFAULT_VISIBLE_COLUMNS: AssetColumnKey[] = [
 
 type VisiblePanelsState = typeof DEFAULT_VISIBLE_PANELS
 type InterfaceMode = 'default' | 'compact'
+type ThemeMode = 'light' | 'dark'
 type SortMode =
   | 'name-asc'
   | 'name-desc'
@@ -103,10 +104,13 @@ interface PersistedAppState {
   loopMode: LoopMode
   pendingMetadataPatches: Record<string, AssetMetadataPatch>
   sortMode: SortMode
+  themeMode: ThemeMode
   visibleColumns: AssetColumnKey[]
   visiblePanels: VisiblePanelsState
   volumeDb: number
 }
+
+type PersistedAppStateInputs = Parameters<typeof createPersistedAppState>[0]
 
 export function AudioLibraryApp() {
   const [libraries, setLibraries] = useState<AudioLibraryCollection[]>([
@@ -138,6 +142,7 @@ export function AudioLibraryApp() {
   const [sortMode, setSortMode] = useState<SortMode>('name-asc')
   const [isRatingSortActive, setIsRatingSortActive] = useState(false)
   const [interfaceMode, setInterfaceMode] = useState<InterfaceMode>('default')
+  const [themeMode, setThemeMode] = useState<ThemeMode>('light')
   const [autoPlayOnSelect, setAutoPlayOnSelect] = useState(false)
   const [loopMode, setLoopMode] = useState<LoopMode>('none')
   const [volumeDb, setVolumeDb] = useState(0)
@@ -147,7 +152,8 @@ export function AudioLibraryApp() {
   const [libraryDraftName, setLibraryDraftName] = useState('')
   const metadataScanTokenRef = useRef(0)
   const didRestoreAppStateRef = useRef(false)
-  const persistedAppStateRef = useRef<PersistedAppState | null>(null)
+  const persistedAppStateInputsRef = useRef<PersistedAppStateInputs | null>(null)
+  const startMetadataScanRef = useRef<((scanLibraries: AudioLibraryCollection[]) => void) | null>(null)
 
   const activeLibrary = libraries.find((library) => library.id === activeLibraryId) ?? libraries[0]
   const activeLibraryName = activeLibrary?.name ?? 'Library'
@@ -214,10 +220,15 @@ export function AudioLibraryApp() {
         setSortMode(restoredState.sortMode)
         setIsRatingSortActive(restoredState.isRatingSortActive)
         setInterfaceMode(restoredState.interfaceMode)
+        setThemeMode(restoredState.themeMode)
         setAutoPlayOnSelect(restoredState.autoPlayOnSelect)
         setLoopMode(restoredState.loopMode)
         setVolumeDb(restoredState.volumeDb)
         setPlayback({ assetId: null, currentTime: 0, isPlaying: false })
+
+        if (restoredState.libraries.some((library) => library.assets.length > 0)) {
+          startMetadataScanRef.current?.(restoredState.libraries)
+        }
       }
 
       didRestoreAppStateRef.current = true
@@ -242,7 +253,7 @@ export function AudioLibraryApp() {
   useEffect(() => {
     if (!didRestoreAppStateRef.current || !window.appState?.save) return
 
-    const nextState = createPersistedAppState({
+    const stateInputs: PersistedAppStateInputs = {
       activeLibraryId,
       assets,
       autoPlayOnSelect,
@@ -255,13 +266,14 @@ export function AudioLibraryApp() {
       loopMode,
       pendingMetadataPatches,
       sortMode,
+      themeMode,
       visibleColumns,
       visiblePanels,
       volumeDb,
-    })
-    persistedAppStateRef.current = nextState
+    }
+    persistedAppStateInputsRef.current = stateInputs
     const saveTimer = window.setTimeout(() => {
-      void window.appState?.save(nextState).catch(() => undefined)
+      void window.appState?.save(createPersistedAppState(stateInputs)).catch(() => undefined)
     }, 700)
 
     return () => window.clearTimeout(saveTimer)
@@ -278,6 +290,7 @@ export function AudioLibraryApp() {
     loopMode,
     pendingMetadataPatches,
     sortMode,
+    themeMode,
     visibleColumns,
     visiblePanels,
     volumeDb,
@@ -285,8 +298,8 @@ export function AudioLibraryApp() {
 
   useEffect(() => {
     const saveCurrentState = () => {
-      if (!didRestoreAppStateRef.current || !persistedAppStateRef.current) return
-      window.appState?.saveSync?.(persistedAppStateRef.current)
+      if (!didRestoreAppStateRef.current || !persistedAppStateInputsRef.current) return
+      window.appState?.saveSync?.(createPersistedAppState(persistedAppStateInputsRef.current))
     }
 
     window.addEventListener('beforeunload', saveCurrentState)
@@ -400,6 +413,10 @@ export function AudioLibraryApp() {
       setImportMessage(`扫描库完成：${total} 个文件`)
     }
   }, [mergeScannedMetadata])
+
+  useEffect(() => {
+    startMetadataScanRef.current = (scanLibraries) => void startMetadataScan(scanLibraries)
+  }, [startMetadataScan])
 
   const makeSnapshot = useCallback((): LibrarySnapshot => ({
     assets,
@@ -1078,6 +1095,14 @@ export function AudioLibraryApp() {
             { id: 'mode-compact', label: '紧凑', checked: interfaceMode === 'compact', onSelect: () => setInterfaceMode('compact') },
           ],
         },
+        {
+          id: 'theme',
+          label: '主题',
+          items: [
+            { id: 'theme-light', label: '浅色', checked: themeMode === 'light', onSelect: () => setThemeMode('light') },
+            { id: 'theme-dark', label: '深色', checked: themeMode === 'dark', onSelect: () => setThemeMode('dark') },
+          ],
+        },
       ],
     },
     {
@@ -1163,6 +1188,7 @@ export function AudioLibraryApp() {
   const shellClassName = [
     'audio-app-shell',
     `mode-${interfaceMode}`,
+    `theme-${themeMode}`,
     !visiblePanels.fileTree ? 'hide-left-column' : '',
     !visiblePanels.metadata ? 'hide-right-column' : '',
     !visiblePanels.waveform ? 'hide-waveform-panel' : '',
@@ -1357,6 +1383,7 @@ function createPersistedAppState({
   loopMode,
   pendingMetadataPatches,
   sortMode,
+  themeMode,
   visibleColumns,
   visiblePanels,
   volumeDb,
@@ -1385,6 +1412,7 @@ function createPersistedAppState({
     loopMode,
     pendingMetadataPatches,
     sortMode,
+    themeMode,
     visibleColumns,
     visiblePanels,
     volumeDb,
@@ -1443,6 +1471,7 @@ function normalizePersistedAppState(value: unknown): PersistedAppState | null {
     loopMode: normalizeLoopMode(value.loopMode),
     pendingMetadataPatches: normalizePendingMetadataPatches(value.pendingMetadataPatches, activeLibrary.assets),
     sortMode: normalizeSortMode(value.sortMode),
+    themeMode: normalizeThemeMode(value.themeMode),
     visibleColumns: normalizeVisibleColumns(value.visibleColumns),
     visiblePanels: normalizeVisiblePanels(value.visiblePanels),
     volumeDb: clampNumber(value.volumeDb, -20, 6, 0),
@@ -1566,6 +1595,10 @@ function normalizeLoopMode(value: unknown): LoopMode {
 
 function normalizeInterfaceMode(value: unknown): InterfaceMode {
   return value === 'compact' ? 'compact' : 'default'
+}
+
+function normalizeThemeMode(value: unknown): ThemeMode {
+  return value === 'dark' ? 'dark' : 'light'
 }
 
 function normalizeStringArray(value: unknown): string[] {

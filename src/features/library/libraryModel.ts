@@ -133,7 +133,7 @@ export function toggleArrayValue<TValue extends string>(values: TValue[], value:
   return values.includes(value) ? values.filter((currentValue) => currentValue !== value) : [...values, value]
 }
 
-function isMetadataTag(tag: string): boolean {
+export function isMetadataTag(tag: string): boolean {
   return (
     /^bpm:/i.test(tag) ||
     /^key:/i.test(tag) ||
@@ -148,7 +148,12 @@ function formatTagNumber(value: number): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(1)
 }
 
+const searchableTextCache = new WeakMap<AudioAsset, string>()
+
 function getSearchableText(asset: AudioAsset): string {
+  const cached = searchableTextCache.get(asset)
+  if (cached !== undefined) return cached
+
   const sceneText = SCENE_CATEGORY_OPTIONS.filter((option) => asset.sceneCategories.includes(option.value))
     .map((option) => `${option.label} ${option.searchText}`)
     .join(' ')
@@ -156,7 +161,7 @@ function getSearchableText(asset: AudioAsset): string {
     .map((option) => `${option.label} ${option.searchText}`)
     .join(' ')
 
-  return [
+  const searchableText = [
     asset.name,
     asset.path,
     asset.folderPath,
@@ -171,6 +176,9 @@ function getSearchableText(asset: AudioAsset): string {
     .filter((value) => value !== null && value !== undefined)
     .join(' ')
     .toLocaleLowerCase()
+
+  searchableTextCache.set(asset, searchableText)
+  return searchableText
 }
 
 function normalizeTag(tag: string): string {

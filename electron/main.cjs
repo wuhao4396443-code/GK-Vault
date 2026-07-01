@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, screen, shell } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, screen, session, shell } = require('electron')
 const { Buffer } = require('node:buffer')
 const fsSync = require('node:fs')
 const fs = require('node:fs/promises')
@@ -7,7 +7,43 @@ const { pathToFileURL } = require('node:url')
 
 const AUDIO_FILE_EXTENSIONS = new Set(['.wav', '.aif', '.aiff', '.mp3', '.flac', '.ogg', '.m4a'])
 
+function isReadableAudioPath(filePath) {
+  return (
+    typeof filePath === 'string' &&
+    path.isAbsolute(filePath) &&
+    AUDIO_FILE_EXTENSIONS.has(path.extname(filePath).toLowerCase())
+  )
+}
+
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
+
+function applyContentSecurityPolicy() {
+  // Skip in dev: the Vite dev server relies on inline scripts and websocket HMR
+  // that a strict policy would block. Production loads only bundled same-origin assets.
+  if (process.env.VITE_DEV_SERVER_URL) return
+
+  const policy = [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: file:",
+    "media-src 'self' data: blob: file:",
+    "font-src 'self' data:",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'none'",
+  ].join('; ')
+
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    callback({
+      responseHeaders: {
+        ...details.responseHeaders,
+        'Content-Security-Policy': [policy],
+      },
+    })
+  })
+}
 
 function createMainWindow() {
   const defaultBounds = getWindowBoundsForPhysicalSize(2200, 1050)
@@ -98,11 +134,17 @@ ipcMain.handle('audio-library:select-files', async () => {
 })
 
 ipcMain.handle('audio-library:read-audio-file', async (_event, filePath) => {
+  if (!isReadableAudioPath(filePath)) {
+    throw new Error('Refused to read non-audio file path')
+  }
   const fileBuffer = await fs.readFile(filePath)
   return fileBuffer.buffer.slice(fileBuffer.byteOffset, fileBuffer.byteOffset + fileBuffer.byteLength)
 })
 
 ipcMain.handle('audio-library:read-audio-file-slice', async (_event, filePath, start = 0, length = 8 * 1024 * 1024) => {
+  if (!isReadableAudioPath(filePath)) {
+    throw new Error('Refused to read non-audio file path')
+  }
   const fileHandle = await fs.open(filePath, 'r')
   try {
     const stats = await fileHandle.stat()
@@ -217,6 +259,7 @@ function getStateFilePath() {
 }
 
 app.whenReady().then(() => {
+  applyContentSecurityPolicy()
   createMainWindow()
 
   app.on('activate', () => {

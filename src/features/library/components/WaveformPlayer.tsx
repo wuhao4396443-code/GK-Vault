@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type MutableRefObject } from 'react'
 import { extractAlbumArtDataUrl } from '../../audio/albumArt'
+import { clampPeak, extractPeaks } from '../../audio/audioAnalysis'
 import { extractEmbeddedMetadata } from '../../audio/audioMetadata'
 import { formatDuration, timeFromWaveformClick } from '../../audio/audioMath'
 import type { AssetMetadataPatch, AudioAsset, PlaybackState, WaveformChannelPeaks, WaveformPeaks } from '../types'
@@ -40,7 +41,7 @@ export function WaveformPlayer({
 }: WaveformPlayerProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const audioContextRef = useRef<AudioContext | null>(null)
-  const decodedAudioRef = useRef<AudioBuffer | null>(null)
+  const analyzedAssetIdsRef = useRef<Set<string>>(new Set())
   const gainNodeRef = useRef<GainNode | null>(null)
   const mediaSourceRef = useRef<MediaElementAudioSourceNode | null>(null)
   const objectUrlRef = useRef<string | null>(null)
@@ -122,11 +123,34 @@ export function WaveformPlayer({
   }, [activeVolumeDb, audioSource])
 
   useEffect(() => {
+    return () => {
+      gainNodeRef.current?.disconnect()
+      mediaSourceRef.current?.disconnect()
+      const audioContext = audioContextRef.current
+      if (audioContext && audioContext.state !== 'closed') {
+        audioContext.close().catch(() => undefined)
+      }
+      gainNodeRef.current = null
+      mediaSourceRef.current = null
+      audioContextRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
     const previousUrl = objectUrlRef.current
     objectUrlRef.current = null
-    decodedAudioRef.current = null
 
     if (!assetId || !assetName || !assetPath) {
+      if (previousUrl) URL.revokeObjectURL(previousUrl)
+      return
+    }
+
+    const alreadyAnalyzed = analyzedAssetIdsRef.current.has(assetId)
+
+    // With a playable fileUrl and cached analysis there is nothing to load: skip
+    // reading and decoding the whole file again when switching back to an asset.
+    if (assetFileUrl && alreadyAnalyzed) {
+      setAudioSourceState(null)
       if (previousUrl) URL.revokeObjectURL(previousUrl)
       return
     }
@@ -149,9 +173,11 @@ export function WaveformPlayer({
         setAudioSourceState(null)
       }
 
+      if (alreadyAnalyzed) return
+
       const analysisResult = await analyzeAudio(audioBytes.slice(0))
       if (!cancelled && analysisResult) {
-        decodedAudioRef.current = analysisResult.audioBuffer
+        analyzedAssetIdsRef.current.add(assetId)
         onAssetAnalysisRef.current?.(assetId, {
           ...analysisResult.patch,
           ...extractEmbeddedMetadata(audioBytes.slice(0)),
@@ -558,36 +584,6 @@ async function analyzeAudio(audioBytes: ArrayBuffer): Promise<{ patch: AssetMeta
   }
 }
 
-function extractPeaks(audioBuffer: AudioBuffer, bucketCount = 720): WaveformChannelPeaks[] {
-  const samplesPerBucket = Math.max(1, Math.floor(audioBuffer.length / bucketCount))
-  const channels: WaveformChannelPeaks[] = []
-
-  for (let channel = 0; channel < audioBuffer.numberOfChannels; channel += 1) {
-    const samples = audioBuffer.getChannelData(channel)
-    const positive: number[] = []
-    const negative: number[] = []
-
-    for (let bucketStart = 0; bucketStart < audioBuffer.length; bucketStart += samplesPerBucket) {
-      const bucketEnd = Math.min(audioBuffer.length, bucketStart + samplesPerBucket)
-      let positivePeak = 0
-      let negativePeak = 0
-
-      for (let index = bucketStart; index < bucketEnd; index += 1) {
-        const sample = samples[index] ?? 0
-        positivePeak = Math.max(positivePeak, sample)
-        negativePeak = Math.max(negativePeak, Math.abs(Math.min(0, sample)))
-      }
-
-      positive.push(clampPeak(positivePeak))
-      negative.push(clampPeak(negativePeak))
-    }
-
-    channels.push({ positive, negative })
-  }
-
-  return channels
-}
-
 function getMimeType(fileName: string): string {
   const extension = fileName.split('.').pop()?.toLowerCase()
   if (extension === 'mp3') return 'audio/mpeg'
@@ -638,11 +634,6 @@ function gainFromDb(db: number): number {
 function formatDb(db: number): string {
   if (Math.abs(db) < 0.05) return '0 dB'
   return `${db > 0 ? '+' : ''}${db.toFixed(1).replace(/\.0$/, '')} dB`
-}
-
-function clampPeak(value: number): number {
-  if (!Number.isFinite(value)) return 0
-  return Math.min(1, Math.max(0, Math.abs(value)))
 }
 
 function round(value: number): number {

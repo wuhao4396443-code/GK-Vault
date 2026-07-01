@@ -33,10 +33,6 @@ export interface AudioImportResult {
   folderRoots: string[]
 }
 
-export async function importAudioFolder(): Promise<AudioAsset[]> {
-  return (await importAudioFolderWithRoots()).assets
-}
-
 export async function importAudioFolderWithRoots(): Promise<AudioImportResult> {
   const electronApi = window.audioLibrary as ElectronAudioLibraryApi | undefined
   const directoryPickerWindow = window as WindowWithDirectoryPicker

@@ -9,6 +9,7 @@ import {
   type StyleCategory,
 } from '../types'
 import { DEFAULT_ASSET_COLUMN_WIDTHS, type AssetColumnWidths } from '../columnSettings'
+import { isMetadataTag } from '../libraryModel'
 
 interface AssetTableProps {
   assets: AudioAsset[]
@@ -441,15 +442,4 @@ function CategoryChips({
 
 function getUserTags(tags: string[]): string[] {
   return tags.filter((tag) => !isMetadataTag(tag))
-}
-
-function isMetadataTag(tag: string): boolean {
-  return (
-    /^bpm:/i.test(tag) ||
-    /^key:/i.test(tag) ||
-    /^composer:/i.test(tag) ||
-    /^scene:/i.test(tag) ||
-    /^style:/i.test(tag) ||
-    /^rating:/i.test(tag)
-  )
 }

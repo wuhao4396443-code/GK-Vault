@@ -2,33 +2,6 @@ import { extractAlbumArtDataUrl } from './albumArt'
 import { extractEmbeddedMetadata } from './audioMetadata'
 import type { AssetMetadataPatch, WaveformChannelPeaks } from '../library/types'
 
-export async function analyzeAudioBytes(audioBytes: ArrayBuffer): Promise<AssetMetadataPatch | null> {
-  type AudioContextConstructor = new () => AudioContext
-  const audioWindow = window as Window & {
-    AudioContext?: AudioContextConstructor
-    webkitAudioContext?: AudioContextConstructor
-  }
-  const audioContextConstructor = audioWindow.AudioContext ?? audioWindow.webkitAudioContext
-  const embeddedMetadata = analyzeAudioMetadataBytes(audioBytes)
-  if (!audioContextConstructor) return embeddedMetadata
-
-  const audioContext = new audioContextConstructor()
-  try {
-    const decodedAudio = await audioContext.decodeAudioData(audioBytes.slice(0))
-    return {
-      ...embeddedMetadata,
-      durationSeconds: decodedAudio.duration,
-      sampleRate: decodedAudio.sampleRate,
-      channels: decodedAudio.numberOfChannels,
-      waveformPeaks: extractPeaks(decodedAudio),
-    }
-  } catch {
-    return embeddedMetadata
-  } finally {
-    await audioContext.close()
-  }
-}
-
 export function analyzeAudioMetadataBytes(audioBytes: ArrayBuffer): AssetMetadataPatch {
   try {
     return {
@@ -70,7 +43,7 @@ export function extractPeaks(audioBuffer: AudioBuffer, bucketCount = 720): Wavef
   return channels
 }
 
-function clampPeak(value: number): number {
+export function clampPeak(value: number): number {
   if (!Number.isFinite(value)) return 0
   return Math.min(1, Math.max(0, Math.abs(value)))
 }

@@ -1878,3 +1878,437 @@ h2 {
 .waveform {
   min-height: 112px;
 }
+
+/* ============================================================
+   Dark theme — overrides the default light surface. Scoped to
+   .audio-app-shell.theme-dark so light rules stay untouched.
+   ============================================================ */
+.audio-app-shell.theme-dark {
+  background: #0f1116;
+  color: #e6e9ef;
+}
+
+.audio-app-shell.theme-dark .workstation-grid {
+  background: #0f1116;
+}
+
+.audio-app-shell.theme-dark .app-menu-bar,
+.audio-app-shell.theme-dark .app-title-menu-bar {
+  border-bottom-color: #23272f;
+  background: #14171d;
+}
+
+.audio-app-shell.theme-dark .app-menu-brand {
+  color: #f1f4f9;
+}
+
+.audio-app-shell.theme-dark .menu-button {
+  color: #d3d8e0;
+}
+
+.audio-app-shell.theme-dark .menu-button:hover,
+.audio-app-shell.theme-dark .menu-button:focus-visible,
+.audio-app-shell.theme-dark .menu-button.open {
+  border-color: #2f3a4d;
+  background: #1c2432;
+  color: #8ab4ff;
+}
+
+.audio-app-shell.theme-dark .window-controls button {
+  color: #d3d8e0;
+}
+
+.audio-app-shell.theme-dark .window-controls button:hover {
+  background: #1c2432;
+}
+
+.audio-app-shell.theme-dark .window-controls button:last-child:hover {
+  background: #e5484d;
+  color: #fff;
+}
+
+.audio-app-shell.theme-dark .top-bar,
+.audio-app-shell.theme-dark .library-sidebar,
+.audio-app-shell.theme-dark .asset-table-panel,
+.audio-app-shell.theme-dark .waveform-panel,
+.audio-app-shell.theme-dark .inspector-panel {
+  border-color: #262b35;
+  background: #171a21;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+.audio-app-shell.theme-dark h1,
+.audio-app-shell.theme-dark h2,
+.audio-app-shell.theme-dark .asset-name,
+.audio-app-shell.theme-dark .selected-file strong,
+.audio-app-shell.theme-dark .waveform-meta strong {
+  color: #f1f4f9;
+}
+
+.audio-app-shell.theme-dark .brand-block > svg {
+  color: #e6e9ef;
+}
+
+.audio-app-shell.theme-dark .search-box {
+  border-color: #2a2f3a;
+  background: #1e222b;
+  color: #9aa4b2;
+}
+
+.audio-app-shell.theme-dark .search-box input {
+  color: #e6e9ef;
+}
+
+.audio-app-shell.theme-dark .toolbar-button,
+.audio-app-shell.theme-dark .octave-button {
+  border-color: #2a2f3a;
+  background: #1e222b;
+  color: #e6e9ef;
+}
+
+.audio-app-shell.theme-dark .toolbar-button.primary {
+  border-color: #2f6fed;
+  background: #2f6fed;
+  color: #fff;
+}
+
+.audio-app-shell.theme-dark .toolbar-button.danger {
+  border-color: #5a2a2a;
+  background: #1e222b;
+  color: #f9a8a8;
+}
+
+.audio-app-shell.theme-dark .toolbar-button.danger:hover {
+  background: #3a1d1d;
+}
+
+.audio-app-shell.theme-dark .section-kicker,
+.audio-app-shell.theme-dark .asset-count,
+.audio-app-shell.theme-dark .folder-count,
+.audio-app-shell.theme-dark .asset-path,
+.audio-app-shell.theme-dark .waveform-meta span,
+.audio-app-shell.theme-dark .transport-row span,
+.audio-app-shell.theme-dark .selected-file span,
+.audio-app-shell.theme-dark .empty-state,
+.audio-app-shell.theme-dark .field > span,
+.audio-app-shell.theme-dark .field-group-label,
+.audio-app-shell.theme-dark .select-field span,
+.audio-app-shell.theme-dark .subsection-title,
+.audio-app-shell.theme-dark .import-status,
+.audio-app-shell.theme-dark .manual-tap-button span,
+.audio-app-shell.theme-dark .manual-tap-stability,
+.audio-app-shell.theme-dark .sidebar-section-title {
+  color: #9aa4b2;
+}
+
+.audio-app-shell.theme-dark .folder-item {
+  color: #c2c9d4;
+}
+
+.audio-app-shell.theme-dark .folder-toggle {
+  color: #9aa4b2;
+}
+
+.audio-app-shell.theme-dark .folder-toggle:not(.placeholder):hover {
+  background: #24344d;
+  color: #8ab4ff;
+}
+
+.audio-app-shell.theme-dark .folder-item:not(.depth-0)::before,
+.audio-app-shell.theme-dark .folder-item:not(.depth-0)::after {
+  background: #2a2f3a;
+}
+
+.audio-app-shell.theme-dark .folder-item:hover,
+.audio-app-shell.theme-dark .folder-item.selected {
+  background: #1c2432;
+  color: #8ab4ff;
+}
+
+.audio-app-shell.theme-dark .folder-count {
+  background: #232833;
+  color: #9aa4b2;
+}
+
+.audio-app-shell.theme-dark .folder-section {
+  border-top-color: #262b35;
+}
+
+.audio-app-shell.theme-dark .tag-create-row input,
+.audio-app-shell.theme-dark .icon-button,
+.audio-app-shell.theme-dark .filter-chip {
+  border-color: #2a2f3a;
+  background: #1e222b;
+  color: #c2c9d4;
+}
+
+.audio-app-shell.theme-dark .filter-chip.selected {
+  border-color: #2f6fed;
+  background: #2f6fed;
+  color: #fff;
+}
+
+.audio-app-shell.theme-dark .custom-tag-delete {
+  border-color: #2a2f3a;
+  background: #1e222b;
+  color: #9aa4b2;
+}
+
+.audio-app-shell.theme-dark .custom-tag-chip.selected .custom-tag-delete {
+  border-color: #2f6fed;
+  background: #2f6fed;
+  color: #fff;
+}
+
+.audio-app-shell.theme-dark .rating-editor .clear-rating {
+  border-color: #2a2f3a;
+  color: #9aa4b2;
+}
+
+.audio-app-shell.theme-dark .table-scroll {
+  border-color: #262b35;
+}
+
+.audio-app-shell.theme-dark .asset-table th,
+.audio-app-shell.theme-dark .asset-table td {
+  border-color: #23272f;
+  color: #e6e9ef;
+}
+
+.audio-app-shell.theme-dark .asset-table th {
+  background: #1a1e26;
+  color: #9aa4b2;
+}
+
+.audio-app-shell.theme-dark .asset-table tbody tr:hover,
+.audio-app-shell.theme-dark .asset-table tbody tr.selected {
+  background: #1c2432;
+}
+
+.audio-app-shell.theme-dark .column-resizer::after {
+  background: #2a2f3a;
+}
+
+.audio-app-shell.theme-dark .asset-context-menu {
+  border-color: #2a2f3a;
+  background: #1e222b;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5);
+}
+
+.audio-app-shell.theme-dark .asset-context-menu button {
+  color: #e6e9ef;
+}
+
+.audio-app-shell.theme-dark .asset-context-menu button:hover {
+  background: #262d3a;
+}
+
+.audio-app-shell.theme-dark .rating-sort-button.active {
+  border-color: #2f6fed;
+  background: #2f6fed;
+  color: #fff;
+}
+
+.audio-app-shell.theme-dark .table-chip {
+  background: #232833;
+  color: #aeb7c4;
+}
+
+.audio-app-shell.theme-dark .table-rating button {
+  color: #4b5364;
+}
+
+.audio-app-shell.theme-dark .waveform-panel,
+.audio-app-shell.theme-dark .inspector-panel,
+.audio-app-shell.theme-dark .selected-file,
+.audio-app-shell.theme-dark .field input,
+.audio-app-shell.theme-dark .select-field select {
+  background: #171a21;
+}
+
+.audio-app-shell.theme-dark .selected-file {
+  border-color: #262b35;
+}
+
+.audio-app-shell.theme-dark .field input,
+.audio-app-shell.theme-dark .select-field select {
+  border-color: #2a2f3a;
+  color: #e6e9ef;
+}
+
+.audio-app-shell.theme-dark .manual-tap-button,
+.audio-app-shell.theme-dark .manual-tap-icon-button {
+  border-color: #2f6f52;
+  background: #16231d;
+  color: #7fdcac;
+}
+
+.audio-app-shell.theme-dark .manual-tap-button strong {
+  color: #7fdcac;
+}
+
+.audio-app-shell.theme-dark .waveform {
+  border-color: #262b35;
+  background: #12151b;
+}
+
+.audio-app-shell.theme-dark .waveform-channel-area,
+.audio-app-shell.theme-dark .waveform-area {
+  fill: #4d8bf0;
+}
+
+.audio-app-shell.theme-dark .waveform-channel:nth-child(2) .waveform-channel-area {
+  fill: #2bbf9f;
+}
+
+.audio-app-shell.theme-dark .waveform-channel-zero,
+.audio-app-shell.theme-dark .waveform-zero-line {
+  stroke: #333a47;
+  background: #333a47;
+}
+
+.audio-app-shell.theme-dark .menu-popover {
+  border-color: #2a2f3a;
+  background: #1e222b;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
+}
+
+.audio-app-shell.theme-dark .menu-section + .menu-section {
+  border-top-color: #2a2f3a;
+}
+
+.audio-app-shell.theme-dark .menu-section-label {
+  color: #9aa4b2;
+}
+
+.audio-app-shell.theme-dark .menu-item {
+  color: #e6e9ef;
+}
+
+.audio-app-shell.theme-dark .menu-item:hover,
+.audio-app-shell.theme-dark .menu-item:focus-visible {
+  background: #1c2432;
+  color: #8ab4ff;
+}
+
+.audio-app-shell.theme-dark .menu-item:disabled {
+  color: #5c6472;
+}
+
+.audio-app-shell.theme-dark .menu-check {
+  color: #8ab4ff;
+}
+
+.audio-app-shell.theme-dark .menu-item-status,
+.audio-app-shell.theme-dark .menu-item kbd {
+  color: #9aa4b2;
+}
+
+.audio-app-shell.theme-dark .menu-item-status {
+  background: #232833;
+}
+
+.audio-app-shell.theme-dark .view-tab-bar {
+  border-bottom-color: #262b35;
+  background: #14171d;
+}
+
+.audio-app-shell.theme-dark .filter-status-title {
+  color: #9aa4b2;
+}
+
+.audio-app-shell.theme-dark .active-filter-chip {
+  border-color: #2f6fed;
+  background: #2f6fed;
+  color: #fff;
+}
+
+.audio-app-shell.theme-dark .active-filter-empty {
+  border-color: #2a2f3a;
+  background: #1e222b;
+  color: #6b7482;
+}
+
+.audio-app-shell.theme-dark .view-tab {
+  border-color: #2a2f3a;
+  background: #1e222b;
+  color: #c2c9d4;
+}
+
+.audio-app-shell.theme-dark .view-tab.selected {
+  border-color: #2f6fed;
+  background: #2f6fed;
+  color: #fff;
+}
+
+.audio-app-shell.theme-dark .scan-progress {
+  color: #9aa4b2;
+}
+
+.audio-app-shell.theme-dark .progress-track {
+  background: #232833;
+}
+
+.audio-app-shell.theme-dark .progress-track span {
+  background: #43c78d;
+}
+
+.audio-app-shell.theme-dark .scan-progress strong {
+  color: #43c78d;
+}
+
+.audio-app-shell.theme-dark .library-manager-backdrop {
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.audio-app-shell.theme-dark .library-manager-window {
+  border-color: #2a2f3a;
+  background: #171a21;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+}
+
+.audio-app-shell.theme-dark .library-create-row input {
+  border-color: #2a2f3a;
+  background: #1e222b;
+  color: #e6e9ef;
+}
+
+.audio-app-shell.theme-dark .library-manager-item {
+  border-color: #262b35;
+  background: #1a1e26;
+}
+
+.audio-app-shell.theme-dark .library-manager-item.active {
+  border-color: #2f6fed;
+  background: #1c2432;
+}
+
+.audio-app-shell.theme-dark .library-manager-item strong {
+  color: #f1f4f9;
+}
+
+.audio-app-shell.theme-dark .library-manager-item span {
+  color: #9aa4b2;
+}
+
+.audio-app-shell.theme-dark .app-menu-brand {
+  color: #f1f4f9;
+}
+
+.audio-app-shell.theme-dark .selected-file em {
+  color: #43c78d;
+}
+
+.audio-app-shell.theme-dark .pending-metadata-status {
+  color: #e6a05a;
+}
+
+.audio-app-shell.theme-dark .tap-readout-card {
+  border-color: #2f6f52;
+  background: #16231d;
+}
+
+.audio-app-shell.theme-dark .tap-readout-card .manual-tap-icon-button {
+  border-color: #2f6f52;
+  background: #16231d;
+}
