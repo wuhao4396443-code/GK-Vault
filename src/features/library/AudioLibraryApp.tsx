@@ -1424,7 +1424,8 @@ function serializeLibraryForPersistence(library: AudioLibraryCollection): AudioL
   }
 }
 
-function serializeAssetForPersistence(asset: AudioAsset): AudioAsset {
+// eslint-disable-next-line react-refresh/only-export-components -- pure persistence helper exported for unit tests
+export function serializeAssetForPersistence(asset: AudioAsset): AudioAsset {
   const serializedAsset: AudioAsset = {
     id: asset.id,
     fileUrl: asset.fileUrl,
@@ -1498,7 +1499,8 @@ function normalizeLibraries(value: unknown): AudioLibraryCollection[] {
     .filter((library): library is AudioLibraryCollection => Boolean(library))
 }
 
-function normalizeAudioAssets(value: unknown): AudioAsset[] {
+// eslint-disable-next-line react-refresh/only-export-components -- pure persistence helper exported for unit tests
+export function normalizeAudioAssets(value: unknown): AudioAsset[] {
   if (!Array.isArray(value)) return []
 
   return value
