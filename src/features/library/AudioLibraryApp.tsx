@@ -336,11 +336,11 @@ export function AudioLibraryApp() {
     })
   }, [activeLibraryId])
 
-  const startMetadataScan = useCallback(async (scanLibraries: AudioLibraryCollection[]) => {
+  const startMetadataScan = useCallback(async (scanLibraries: AudioLibraryCollection[], force = false) => {
     const api = window.audioLibrary
     const targets = scanLibraries
       .flatMap((library) => library.assets.map((asset) => ({ asset, libraryId: library.id })))
-      .filter(({ asset }) => !asset.albumArtUrl || !asset.composer)
+      .filter(({ asset }) => (!asset.albumArtUrl || !asset.composer) && (force || !asset.metadataScanned))
     const total = targets.length
     const token = metadataScanTokenRef.current + 1
     metadataScanTokenRef.current = token
@@ -383,9 +383,7 @@ export function AudioLibraryApp() {
           patch.composer = metadata.composer
         }
 
-        if (Object.keys(patch).length > 0) {
-          pendingPatches.push({ assetId: target.asset.id, libraryId: target.libraryId, patch })
-        }
+        pendingPatches.push({ assetId: target.asset.id, libraryId: target.libraryId, patch })
       } catch {
         // Individual files can fail to read or parse; keep the rest of the scan moving.
       }
@@ -914,7 +912,7 @@ export function AudioLibraryApp() {
 
     if (rescannableLibraries.length === 0) {
       setImportMessage('当前库没有可扫描的文件夹路径')
-      void startMetadataScan(scanLibraries)
+      void startMetadataScan(scanLibraries, true)
       return
     }
 
@@ -960,7 +958,7 @@ export function AudioLibraryApp() {
     }
 
     setImportMessage(`扫描库完成：新增 ${addedCount} 个，移除 ${removedCount} 个`)
-    void startMetadataScan(updatedLibraries)
+    void startMetadataScan(updatedLibraries, true)
   }
 
   const scanCurrentLibrary = () => {
@@ -1427,7 +1425,7 @@ function serializeLibraryForPersistence(library: AudioLibraryCollection): AudioL
 }
 
 function serializeAssetForPersistence(asset: AudioAsset): AudioAsset {
-  return {
+  const serializedAsset: AudioAsset = {
     id: asset.id,
     fileUrl: asset.fileUrl,
     name: asset.name,
@@ -1446,6 +1444,10 @@ function serializeAssetForPersistence(asset: AudioAsset): AudioAsset {
     channels: asset.channels,
     waveformPeaks: [],
   }
+
+  if (asset.albumArtUrl) serializedAsset.albumArtUrl = asset.albumArtUrl
+  if (asset.metadataScanned) serializedAsset.metadataScanned = true
+  return serializedAsset
 }
 
 function normalizePersistedAppState(value: unknown): PersistedAppState | null {
@@ -1532,6 +1534,7 @@ function normalizeAudioAssets(value: unknown): AudioAsset[] {
 
       if (typeof asset.fileUrl === 'string') normalizedAsset.fileUrl = asset.fileUrl
       if (typeof asset.albumArtUrl === 'string') normalizedAsset.albumArtUrl = asset.albumArtUrl
+      if (asset.metadataScanned === true) normalizedAsset.metadataScanned = true
       return normalizedAsset
     })
     .filter((asset): asset is AudioAsset => Boolean(asset))
@@ -1744,7 +1747,9 @@ function applyScannedMetadataPatches(assets: AudioAsset[], patches: ScannedMetad
   return assets.map((asset) => {
     const patch = patchByAssetId.get(asset.id)
     if (!patch) return asset
-    return updateAssetMetadata([asset], asset.id, patch)[0] ?? asset
+    const patchedAsset =
+      Object.keys(patch).length > 0 ? updateAssetMetadata([asset], asset.id, patch)[0] ?? asset : asset
+    return patchedAsset.metadataScanned ? patchedAsset : { ...patchedAsset, metadataScanned: true }
   })
 }
 

@@ -92,6 +92,7 @@ export interface AudioAsset {
   styleCategories: StyleCategory[]
   rating: number
   albumArtUrl?: string
+  metadataScanned?: boolean
   sampleRate: number
   channels: number
   waveformPeaks: WaveformPeaks
