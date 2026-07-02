@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent, type MutableRefObject } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type MouseEvent, type MutableRefObject } from 'react'
 import { extractAlbumArtDataUrl } from '../../audio/albumArt'
 import { clampPeak, extractPeaks } from '../../audio/audioAnalysis'
 import { extractEmbeddedMetadata } from '../../audio/audioMetadata'
@@ -29,7 +29,7 @@ interface DragState {
   active: boolean
 }
 
-export function WaveformPlayer({
+export const WaveformPlayer = memo(function WaveformPlayer({
   asset,
   loopMode = 'none',
   onAssetAnalysis,
@@ -76,6 +76,22 @@ export function WaveformPlayer({
         ? playback.currentTime
         : 0
   const waveformChannels = useMemo(() => normalizeWaveformPeaks(asset?.waveformPeaks ?? []), [asset?.waveformPeaks])
+  const waveformChannelShapes = useMemo(
+    () =>
+      waveformChannels.map((channel, index) => (
+        <g className="waveform-channel" key={index}>
+          <line
+            className="waveform-channel-zero"
+            x1="0"
+            x2="960"
+            y1={getChannelCenter(index, waveformChannels.length)}
+            y2={getChannelCenter(index, waveformChannels.length)}
+          />
+          <path className="waveform-channel-area" d={createWaveformChannelPath(channel, index, waveformChannels.length)} />
+        </g>
+      )),
+    [waveformChannels],
+  )
   const activeVolumeDb = volumeDb ?? localVolumeDb
 
   const updateVolumeDb = (nextVolumeDb: number) => {
@@ -456,12 +472,7 @@ export function WaveformPlayer({
         tabIndex={0}
       >
         <svg aria-hidden="true" className="waveform-svg" preserveAspectRatio="none" viewBox="0 0 960 120">
-          {waveformChannels.map((channel, index) => (
-            <g className="waveform-channel" key={index}>
-              <line className="waveform-channel-zero" x1="0" x2="960" y1={getChannelCenter(index, waveformChannels.length)} y2={getChannelCenter(index, waveformChannels.length)} />
-              <path className="waveform-channel-area" d={createWaveformChannelPath(channel, index, waveformChannels.length)} />
-            </g>
-          ))}
+          {waveformChannelShapes}
         </svg>
         {selectionStyle ? (
           <span
@@ -496,7 +507,7 @@ export function WaveformPlayer({
       </div>
     </section>
   )
-}
+})
 
 function normalizeWaveformPeaks(peaks: WaveformPeaks): WaveformChannelPeaks[] {
   if (peaks.length === 0) return []

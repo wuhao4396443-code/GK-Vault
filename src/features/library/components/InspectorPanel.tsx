@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { SlidersHorizontal } from 'lucide-react'
 import { SCENE_CATEGORY_OPTIONS, STYLE_CATEGORY_OPTIONS, type AssetMetadataPatch, type AudioAsset, type KeyMode, type KeyTonic } from '../types'
 import { toggleArrayValue } from '../libraryModel'
@@ -17,7 +18,7 @@ interface InspectorPanelProps {
   onChange: (assetId: string, patch: AssetMetadataPatch) => void
 }
 
-export function InspectorPanel({ asset, customTags = [], hasPendingChanges = false, onChange }: InspectorPanelProps) {
+export const InspectorPanel = memo(function InspectorPanel({ asset, customTags = [], hasPendingChanges = false, onChange }: InspectorPanelProps) {
   const update = (patch: AssetMetadataPatch) => {
     if (!asset) return
     onChange(asset.id, patch)
@@ -224,4 +225,4 @@ export function InspectorPanel({ asset, customTags = [], hasPendingChanges = fal
       )}
     </aside>
   )
-}
+})

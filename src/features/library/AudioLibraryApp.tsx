@@ -152,6 +152,11 @@ export function AudioLibraryApp() {
   const [libraryDraftName, setLibraryDraftName] = useState('')
   const metadataScanTokenRef = useRef(0)
   const didRestoreAppStateRef = useRef(false)
+  const assetsRef = useRef(assets)
+  const customTagsRef = useRef(customTags)
+  const loopModeRef = useRef(loopMode)
+  const visibleAssetsRef = useRef<AudioAsset[]>([])
+  const snapshotInputsRef = useRef<LibrarySnapshot | null>(null)
   const persistedAppStateInputsRef = useRef<PersistedAppStateInputs | null>(null)
   const startMetadataScanRef = useRef<((scanLibraries: AudioLibraryCollection[]) => void) | null>(null)
 
@@ -177,6 +182,22 @@ export function AudioLibraryApp() {
     () => (isRatingSortActive ? sortAssetsByRating(filteredAssets) : sortAssets(filteredAssets, sortMode)),
     [filteredAssets, isRatingSortActive, sortMode],
   )
+
+  useEffect(() => {
+    assetsRef.current = assets
+    customTagsRef.current = customTags
+    loopModeRef.current = loopMode
+    visibleAssetsRef.current = visibleAssets
+    snapshotInputsRef.current = {
+      assets,
+      customTags,
+      folderRoots,
+      libraryView,
+      pendingMetadataPatches,
+      selectedAssetId,
+      selectedFolder,
+    }
+  })
   const selectedAsset = selectedAssetId
     ? assets.find((asset) => asset.id === selectedAssetId) ?? getSelectedAsset(visibleAssets, selectedAssetId)
     : getSelectedAsset(visibleAssets, selectedAssetId)
@@ -416,15 +437,18 @@ export function AudioLibraryApp() {
     startMetadataScanRef.current = (scanLibraries) => void startMetadataScan(scanLibraries)
   }, [startMetadataScan])
 
-  const makeSnapshot = useCallback((): LibrarySnapshot => ({
-    assets,
-    customTags,
-    folderRoots,
-    libraryView,
-    pendingMetadataPatches,
-    selectedAssetId,
-    selectedFolder,
-  }), [assets, customTags, folderRoots, libraryView, pendingMetadataPatches, selectedAssetId, selectedFolder])
+  const makeSnapshot = useCallback((): LibrarySnapshot => {
+    const inputs = snapshotInputsRef.current!
+    return {
+      assets: inputs.assets,
+      customTags: inputs.customTags,
+      folderRoots: inputs.folderRoots,
+      libraryView: inputs.libraryView,
+      pendingMetadataPatches: inputs.pendingMetadataPatches,
+      selectedAssetId: inputs.selectedAssetId,
+      selectedFolder: inputs.selectedFolder,
+    }
+  }, [])
 
   const restoreSnapshot = useCallback((snapshot: LibrarySnapshot) => {
     setAssets(snapshot.assets)
@@ -501,14 +525,18 @@ export function AudioLibraryApp() {
       ])
     }
   }
+  const applyImportedAssetsRef = useRef(applyImportedAssets)
+  useEffect(() => {
+    applyImportedAssetsRef.current = applyImportedAssets
+  })
 
-  const handleImportFolder = async () => {
+  const handleImportFolder = useCallback(async () => {
     setIsImporting(true)
     setImportMessage(null)
 
     try {
       const importResult = await importAudioFolderWithRoots()
-      applyImportedAssets(importResult.assets, `已导入 ${importResult.assets.length} 个音频文件`, importResult.folderRoots)
+      applyImportedAssetsRef.current(importResult.assets, `已导入 ${importResult.assets.length} 个音频文件`, importResult.folderRoots)
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') {
         setImportMessage('已取消导入')
@@ -519,7 +547,7 @@ export function AudioLibraryApp() {
     } finally {
       setIsImporting(false)
     }
-  }
+  }, [])
 
   const handleImportFiles = async () => {
     setIsImporting(true)
@@ -540,32 +568,31 @@ export function AudioLibraryApp() {
     }
   }
 
-  const handleDroppedFiles = async (files: FileList) => {
+  const handleDroppedFiles = useCallback(async (files: FileList) => {
     setIsImporting(true)
     setImportMessage(null)
 
     try {
       const importedAssets = await createAudioAssetsFromDroppedFiles(files)
-      applyImportedAssets(importedAssets, `已拖入 ${importedAssets.length} 个音频文件`)
+      applyImportedAssetsRef.current(importedAssets, `已拖入 ${importedAssets.length} 个音频文件`)
     } catch (error) {
       setImportMessage(error instanceof Error ? error.message : '拖入导入失败')
     } finally {
       setIsImporting(false)
     }
-  }
+  }, [])
 
-  const handleAssetPatch = (assetId: string, patch: AssetMetadataPatch, shouldRecordHistory = false) => {
+  const handleAssetPatch = useCallback((assetId: string, patch: AssetMetadataPatch, shouldRecordHistory = false) => {
     if (shouldRecordHistory) recordUndoPoint()
-    const nextAssets = updateAssetMetadata(assets, assetId, patch)
+    const nextAssets = updateAssetMetadata(assetsRef.current, assetId, patch)
     setAssets(nextAssets)
     updateActiveLibraryRecord({ assets: nextAssets })
-  }
+  }, [recordUndoPoint, updateActiveLibraryRecord])
 
-  const handleDraftAssetPatch = (assetId: string, patch: AssetMetadataPatch) => {
-    const baseAsset = assets.find((asset) => asset.id === assetId)
-    if (!baseAsset) return
-
+  const handleDraftAssetPatch = useCallback((assetId: string, patch: AssetMetadataPatch) => {
     setPendingMetadataPatches((currentPatches) => {
+      const baseAsset = assetsRef.current.find((asset) => asset.id === assetId)
+      if (!baseAsset) return currentPatches
       const mergedPatch = { ...(currentPatches[assetId] ?? {}), ...patch }
       const draftAsset = applyMetadataPatch(baseAsset, mergedPatch)
       return {
@@ -573,7 +600,7 @@ export function AudioLibraryApp() {
         [assetId]: extractEditableMetadataPatch(draftAsset),
       }
     })
-  }
+  }, [])
 
   const handleWritePendingMetadata = () => {
     if (pendingWriteCount === 0) {
@@ -607,6 +634,19 @@ export function AudioLibraryApp() {
     setSelectedFolder(ROOT_FOLDER)
     setLibraryView({ kind: 'library' })
   }, [assets, recordUndoPoint, selectedFolder, updateActiveLibraryRecord])
+
+  const handleSelectFolder = useCallback((folder: string) => {
+    setSelectedFolder(folder)
+    setLibraryView({ kind: 'library' })
+  }, [])
+
+  const handleToggleSceneCategory = useCallback((category: SceneCategory) => {
+    setSceneFilters((filters) => toggleArrayValue(filters, category))
+  }, [])
+
+  const handleToggleStyleCategory = useCallback((category: StyleCategory) => {
+    setStyleFilters((filters) => toggleArrayValue(filters, category))
+  }, [])
 
   const handleRemoveCustomTag = useCallback((tag: string) => {
     recordUndoPoint()
@@ -734,14 +774,14 @@ export function AudioLibraryApp() {
     return () => document.removeEventListener('keydown', handleHistoryShortcut, { capture: true })
   }, [redo, undo])
 
-  const handleCreateCustomTag = (tag: string) => {
+  const handleCreateCustomTag = useCallback((tag: string) => {
     const nextTag = tag.trim()
     if (!nextTag) return
     recordUndoPoint()
-    const nextCustomTags = getCustomTagOptions(assets, [...customTags, nextTag])
+    const nextCustomTags = getCustomTagOptions(assetsRef.current, [...customTagsRef.current, nextTag])
     setCustomTags(nextCustomTags)
     updateActiveLibraryRecord({ customTags: nextCustomTags })
-  }
+  }, [recordUndoPoint, updateActiveLibraryRecord])
 
   const loadLibrary = (library: AudioLibraryCollection) => {
     metadataScanTokenRef.current += 1
@@ -816,13 +856,13 @@ export function AudioLibraryApp() {
     )
   }
 
-  const playAsset = (assetId: string, currentTime = 0) => {
+  const playAsset = useCallback((assetId: string, currentTime = 0) => {
     setPlayback({
       assetId,
       currentTime,
       isPlaying: true,
     })
-  }
+  }, [])
 
   const toggleSelectedAssetPlayback = () => {
     if (!selectedAsset) return
@@ -833,10 +873,18 @@ export function AudioLibraryApp() {
     }))
   }
 
-  const selectAsset = (assetId: string) => {
+  const selectAsset = useCallback((assetId: string) => {
     setSelectedAssetId(assetId)
     if (autoPlayOnSelect) playAsset(assetId)
-  }
+  }, [autoPlayOnSelect, playAsset])
+
+  const handleRateAsset = useCallback((assetId: string, rating: number) => {
+    handleAssetPatch(assetId, { rating }, true)
+  }, [handleAssetPatch])
+
+  const toggleRatingSort = useCallback(() => {
+    setIsRatingSortActive((currentValue) => !currentValue)
+  }, [])
 
   const selectAssetByOffset = (offset: number, options: { forcePlay?: boolean; wrap?: boolean } = {}) => {
     if (visibleAssets.length === 0) return
@@ -854,22 +902,23 @@ export function AudioLibraryApp() {
     if (autoPlayOnSelect || options.forcePlay) playAsset(nextAssetId)
   }
 
-  const locateAssetInExplorer = async (asset: AudioAsset) => {
+  const locateAssetInExplorer = useCallback(async (asset: AudioAsset) => {
     const didLocate = await window.audioLibrary?.locateFile?.(asset.path)
     setImportMessage(didLocate ? `已定位：${asset.name}` : '当前环境不支持定位文件')
-  }
+  }, [])
 
-  const handlePlaybackEnd = (assetId: string) => {
-    if (loopMode !== 'list' || visibleAssets.length === 0) return
+  const handlePlaybackEnd = useCallback((assetId: string) => {
+    const currentVisibleAssets = visibleAssetsRef.current
+    if (loopModeRef.current !== 'list' || currentVisibleAssets.length === 0) return
     const currentIndex = Math.max(
       0,
-      visibleAssets.findIndex((asset) => asset.id === assetId),
+      currentVisibleAssets.findIndex((asset) => asset.id === assetId),
     )
-    const nextAsset = visibleAssets[(currentIndex + 1) % visibleAssets.length]
+    const nextAsset = currentVisibleAssets[(currentIndex + 1) % currentVisibleAssets.length]
     if (!nextAsset) return
     setSelectedAssetId(nextAsset.id)
     playAsset(nextAsset.id)
-  }
+  }, [playAsset])
 
   const stopPlayback = () => {
     setPlayback((currentPlayback) => ({
@@ -1298,13 +1347,10 @@ export function AudioLibraryApp() {
               onImportFolder={handleImportFolder}
               onRemoveCustomTag={handleRemoveCustomTag}
               onRemoveSelectedFolder={handleRemoveSelectedFolder}
-              onSelectFolder={(folder) => {
-                setSelectedFolder(folder)
-                setLibraryView({ kind: 'library' })
-              }}
+              onSelectFolder={handleSelectFolder}
               onSelectLibraryView={setLibraryView}
-              onToggleSceneCategory={(category) => setSceneFilters((filters) => toggleArrayValue(filters, category))}
-              onToggleStyleCategory={(category) => setStyleFilters((filters) => toggleArrayValue(filters, category))}
+              onToggleSceneCategory={handleToggleSceneCategory}
+              onToggleStyleCategory={handleToggleStyleCategory}
               sceneFilters={sceneFilters}
               selectedFolder={selectedFolder}
               styleFilters={styleFilters}
@@ -1319,9 +1365,9 @@ export function AudioLibraryApp() {
             onColumnWidthsChange={setColumnWidths}
             onDropFiles={handleDroppedFiles}
             onLocateAsset={locateAssetInExplorer}
-            onRateAsset={(assetId, rating) => handleAssetPatch(assetId, { rating }, true)}
+            onRateAsset={handleRateAsset}
             onSelectAsset={selectAsset}
-            onToggleRatingSort={() => setIsRatingSortActive((currentValue) => !currentValue)}
+            onToggleRatingSort={toggleRatingSort}
             ratingSortActive={isRatingSortActive}
             selectedAssetId={selectedAsset?.id ?? null}
             visibleColumns={visibleColumns}
@@ -1330,7 +1376,7 @@ export function AudioLibraryApp() {
             <WaveformPlayer
               asset={selectedAsset}
               loopMode={loopMode}
-              onAssetAnalysis={(assetId, patch) => handleAssetPatch(assetId, patch)}
+              onAssetAnalysis={handleAssetPatch}
               onPlaybackEnd={handlePlaybackEnd}
               onPlaybackChange={setPlayback}
               onVolumeDbChange={setVolumeDb}

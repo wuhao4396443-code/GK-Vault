@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import { memo, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import { formatDuration, formatKeyLabel } from '../../audio/audioMath'
 import {
   SCENE_CATEGORY_OPTIONS,
@@ -44,7 +44,7 @@ const VIRTUAL_ROW_THRESHOLD = 250
 const VIRTUAL_ROW_HEIGHT = 34
 const VIRTUAL_OVERSCAN_ROWS = 12
 
-export function AssetTable({
+export const AssetTable = memo(function AssetTable({
   assets,
   columnWidths,
   onColumnWidthsChange,
@@ -348,7 +348,7 @@ export function AssetTable({
       </div>
     </section>
   )
-}
+})
 
 function ResizableHeader({
   column,

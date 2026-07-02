@@ -10,7 +10,7 @@ import {
   type SceneCategory,
   type StyleCategory,
 } from '../types'
-import { useState } from 'react'
+import { useState, memo } from 'react'
 
 interface LibrarySidebarProps {
   assets: AudioAsset[]
@@ -30,7 +30,7 @@ interface LibrarySidebarProps {
   onToggleStyleCategory: (category: StyleCategory) => void
 }
 
-export function LibrarySidebar({
+export const LibrarySidebar = memo(function LibrarySidebar({
   assets,
   customTags,
   folderTree,
@@ -197,7 +197,7 @@ export function LibrarySidebar({
 
     </aside>
   )
-}
+})
 
 interface FolderTreeBranchProps {
   expandedFolders: Set<string>
